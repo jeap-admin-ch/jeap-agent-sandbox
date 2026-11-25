@@ -1,0 +1,9 @@
+#!/bin/sh
+# Public installation entry point; keep implementation beside the CLI helpers.
+set -eu
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "jEAP Agent Sandbox requires Python 3.9 or later. Install python3 and try again." >&2
+    exit 1
+fi
+install_root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+exec python3 "$install_root/sandbox/enclave/install.py" "$@"

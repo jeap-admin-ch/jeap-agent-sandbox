@@ -1,0 +1,9 @@
+schemaVersion: "1"
+kind: mixin
+name: nested-podman
+displayName: Private Testcontainers engine
+description: A private rootless engine, activated on demand for each agent session
+defaultEnabled: true
+needsRoot: true
+failOnInstallError: true
+aptPackages: [podman, crun, slirp4netns, uidmap, util-linux, python3, apparmor, iptables]

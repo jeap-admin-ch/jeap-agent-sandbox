@@ -1,0 +1,40 @@
+publiccodeYmlVersion: 0.5.0
+name: jeap-agent-sandbox
+applicationSuite: jEAP
+url: "https://github.com/jeap-admin-ch/jeap-agent-sandbox.git"
+landingURL: "https://github.com/jeap-admin-ch/jeap"
+platforms:
+  - linux
+categories:
+  - application-development
+developmentStatus: development
+softwareType: standalone/other
+organisation:
+  uri: https://ld.admin.ch/office/V.1.7
+  name: Federal Office of Information Technology, Systems and Telecommunication
+description:
+  en:
+    localisedName: jeap-agent-sandbox
+    shortDescription: A Linux starter for isolated coding agents with Eclipse Enclave and a Git snapshot workflow
+    longDescription: >
+      jeap-agent-sandbox starts coding agents in Eclipse Enclave containers. It
+      provides external organization presets, service credential integration, plugin imports and
+      AWS SSO metadata handling. By default, agents work in a copy of Git HEAD
+      and export a patch for manual review and application. It is in development
+      (pre-1.0) and targets a pinned Enclave revision bundled with guided release installations.
+    features:
+      - Supports Codex, GitHub Copilot, Claude Code and OpenCode
+      - Git snapshot workspaces and patch export
+      - External organization presets and service integration
+      - Agent plugin and AWS SSO metadata imports
+legal:
+  license: Apache-2.0
+maintenance:
+  type: internal
+  contacts:
+    - name: Federal Office of Information Technology, Systems and Telecommunication FOITT
+      email: jeap-community@bit.admin.ch
+localisation:
+  localisationReady: false
+  availableLanguages:
+    - en

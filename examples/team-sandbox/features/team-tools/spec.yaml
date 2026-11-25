@@ -1,0 +1,10 @@
+schemaVersion: "1"
+kind: mixin
+name: team-tools
+displayName: Team tools
+description: Minimal external feature with a team-info command
+needsRoot: true
+failOnInstallError: true
+environment:
+  variables:
+    TEAM_DISPLAY_NAME: Example team

@@ -1,0 +1,152 @@
+import contextlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import socket
+import subprocess
+import threading
+import unittest
+from unittest.mock import patch, Mock
+
+SPEC = importlib.util.spec_from_file_location('nested_podman_runner',
+    Path(__file__).parent / 'nested-podman/runner.py')
+runner = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(runner)
+SESSION_SPEC = importlib.util.spec_from_file_location('nested_podman_session',
+    Path(__file__).parent / 'nested-podman/session.py')
+session = importlib.util.module_from_spec(SESSION_SPEC)
+SESSION_SPEC.loader.exec_module(session)
+
+
+class NestedPodman(unittest.TestCase):
+    def test_refuses_root_external_sockets_and_relaxed_boundary(self):
+        status = {'CapEff': '0000000000000000', 'NoNewPrivs': '1', 'Seccomp': '2'}
+        runner.check_boundary(1000, True, status, [False])
+        for uid, container, fields, sockets in (
+            (0, True, status, [False]), (1000, False, status, [False]),
+            (1000, True, status, [True]),
+            (1000, True, dict(status, CapEff='200000'), [False]),
+            (1000, True, dict(status, NoNewPrivs='0'), [False]),
+            (1000, True, dict(status, Seccomp='0'), [False]),
+        ):
+            with self.subTest(uid=uid, container=container, fields=fields, sockets=sockets):
+                with self.assertRaises(runner.Blocked):
+                    runner.check_boundary(uid, container, fields, sockets)
+
+    def test_namespace_failure_never_starts_engine_or_tests(self):
+        with patch.object(runner, 'preflight', side_effect=runner.Blocked('User namespaces are blocked')), \
+                patch.object(runner, 'Engine') as engine:
+            with self.assertRaisesRegex(runner.Blocked, 'namespaces'):
+                runner.main(['run', '--', 'mvn', 'verify'])
+            engine.assert_not_called()
+
+    def test_unshare_failure_is_reported_without_fallback(self):
+        status = 'CapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n'
+        def exists(path):
+            return str(path) == '/.dockerenv'
+        with patch.object(runner.os, 'geteuid', return_value=1000), \
+                patch.object(Path, 'exists', exists), patch.object(Path, 'read_text', return_value=status), \
+                patch.object(runner.shutil, 'which', return_value='/usr/bin/unshare'), \
+                patch.object(runner.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                    [], 1, '', 'unshare: Operation not permitted')) as call:
+            with self.assertRaisesRegex(runner.Blocked, 'No security settings were changed'):
+                runner.preflight()
+            self.assertEqual(call.call_count, 1)
+            self.assertEqual(call.call_args.args[0], ['unshare', '--user', '--map-root-user', 'true'])
+
+    def test_test_process_can_only_select_private_endpoint(self):
+        root = Path('/tmp/private-test-engine')
+        env = runner.engine_environment(root, {
+            'PATH': '/usr/bin', 'DOCKER_HOST': 'tcp://host:2375', 'CONTAINER_HOST': 'ssh://host',
+            'DOCKER_CONTEXT': 'host', 'CONTAINERS_CONF_OVERRIDE': '/host/conf',
+            '_CONTAINERS_USERNS_CONFIGURED': '1', 'TESTCONTAINERS_HOST_OVERRIDE': 'host'})
+        self.assertNotIn('CONTAINER_HOST', env)
+        self.assertNotIn('DOCKER_CONTEXT', env)
+        self.assertNotIn('CONTAINERS_CONF_OVERRIDE', env)
+        self.assertNotIn('_CONTAINERS_USERNS_CONFIGURED', env)
+        child = runner.test_environment(env, root / 'runtime/podman.sock')
+        self.assertEqual(child['DOCKER_HOST'], 'unix:///tmp/private-test-engine/runtime/podman.sock')
+        self.assertEqual(child['TESTCONTAINERS_HOST_OVERRIDE'], '127.0.0.1')
+        self.assertEqual(child['TESTCONTAINERS_RYUK_DISABLED'], 'true')
+        self.assertEqual(child['CONTAINERS_STORAGE_CONF'], str(root / 'storage.conf'))
+
+    def test_engine_checks_actual_private_rootless_store_before_api_start(self):
+        engine = runner.Engine()
+        data = {'host': {'security': {'rootless': True}},
+                'store': {'graphRoot': '/other/store', 'graphDriverName': 'vfs'}}
+        try:
+            with patch.object(engine, 'call', return_value=subprocess.CompletedProcess([], 0, json.dumps(data), '')), \
+                    patch.object(runner.subprocess, 'Popen') as popen:
+                with self.assertRaisesRegex(runner.Blocked, 'private rootless VFS'):
+                    engine.start()
+                popen.assert_not_called()
+            self.assertFalse(engine.verified)
+        finally:
+            engine.close()
+
+    def test_failed_test_still_cleans_engine_and_returns_exit_code(self):
+        engine = Mock()
+        with patch.object(runner, 'preflight', return_value={}), \
+                patch.object(runner, 'Engine', return_value=engine), \
+                patch.object(runner, 'run_command', return_value=7) as run:
+            self.assertEqual(runner.main(['run', '--', 'mvn', 'verify']), 7)
+            run.assert_called_once_with(engine, ['mvn', 'verify'])
+            engine.close.assert_called_once()
+
+    def test_api_failure_still_cleans_engine(self):
+        engine = Mock()
+        engine.start.side_effect = runner.Blocked('API unavailable')
+        with patch.object(runner, 'preflight', return_value={}), \
+                patch.object(runner, 'Engine', return_value=engine):
+            with self.assertRaisesRegex(runner.Blocked, 'API unavailable'):
+                runner.main(['doctor'])
+            engine.close.assert_called_once()
+
+    def test_cleanup_only_resets_verified_private_engine(self):
+        engine = runner.Engine()
+        engine.verified = True
+        with patch.object(engine, 'call', return_value=subprocess.CompletedProcess([], 0, '', '')) as call:
+            engine.close()
+            call.assert_called_once_with('system', 'reset', '--force', timeout=60)
+        self.assertFalse(engine.root.exists())
+
+    def test_cleanup_failure_is_not_reported_as_success(self):
+        engine = runner.Engine()
+        engine.verified = True
+        try:
+            with patch.object(engine, 'call', return_value=subprocess.CompletedProcess([], 1, '', 'busy')):
+                with self.assertRaisesRegex(runner.Blocked, 'cleanup failed'):
+                    engine.close()
+            self.assertTrue(engine.root.exists())
+        finally:
+            engine.verified = False
+            engine.close()
+
+
+class EngineRelay(unittest.TestCase):
+    def test_client_reusing_a_connection_closed_by_the_engine_is_not_reported(self):
+        client, relay_client = socket.socketpair()
+        relay_upstream, engine = socket.socketpair()
+        relay = session.SessionEngine(1000, 1000)
+        with patch.object(relay, 'activate', return_value=relay_upstream), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            thread = threading.Thread(target=relay.forward, args=(relay_client,))
+            thread.start()
+            try:
+                engine.sendall(b'response')
+                engine.close()  # The engine ends the keep-alive connection.
+                received = b''
+                while True:
+                    chunk = client.recv(1024)
+                    if not chunk:
+                        break
+                    received += chunk
+                client.sendall(b'next request')  # A pooled client reuses the connection.
+                thread.join(10)
+            finally:
+                client.close()
+                thread.join(10)
+        self.assertEqual(received, b'response')
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors.getvalue(), '')

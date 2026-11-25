@@ -1,0 +1,22 @@
+# Editors
+.idea/
+.vscode/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+
+# Local configuration and build outputs
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
+target/
+*.egg-info/

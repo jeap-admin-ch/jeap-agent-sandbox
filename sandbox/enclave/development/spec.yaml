@@ -1,0 +1,9 @@
+schemaVersion: "1"
+kind: mixin
+name: dev-tools
+displayName: Development tools
+description: Git and build utilities with explicitly selected, checksum-pinned language toolchains
+priority: 40
+needsRoot: true
+failOnInstallError: true
+aptPackages: [git, git-lfs, build-essential, pkg-config, curl, wget, jq, ripgrep, zip, unzip, xz-utils, python3, ca-certificates, libstdc++6, zlib1g]

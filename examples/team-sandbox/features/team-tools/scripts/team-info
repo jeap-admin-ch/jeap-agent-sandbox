@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+printf 'Team: %s\n' "${TEAM_DISPLAY_NAME:-Not configured}"

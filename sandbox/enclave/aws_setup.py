@@ -1,0 +1,54 @@
+"""Import explicitly selected SSO profile metadata, never host AWS credentials."""
+import configparser
+import io
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+KEYS = {'sso_session', 'sso_start_url', 'sso_region', 'sso_registration_scopes',
+        'sso_account_id', 'sso_role_name', 'region', 'output'}
+
+
+def validate_sso(settings):
+    if (not isinstance(settings, dict) or set(settings) != {'start_url', 'region', 'session'}
+            or any(not isinstance(v, str) or not v or '\n' in v or '\r' in v for v in settings.values())):
+        raise ValueError('aws_sso requires start_url, region and session strings')
+    url = urlsplit(settings['start_url'])
+    if url.scheme != 'https' or not url.hostname or url.username or url.password or url.query:
+        raise ValueError('aws_sso.start_url must be an HTTPS SSO portal URL')
+
+
+def matches_portal(value, settings):
+    url, expected = urlsplit(value), urlsplit(settings['start_url'])
+    return (url.scheme, url.netloc, url.path.rstrip('/')) == (expected.scheme, expected.netloc, expected.path.rstrip('/'))
+
+
+def configure_aws(root, home, agents, settings):
+    validate_sso(settings)
+    path = Path(os.environ.get('AWS_CONFIG_FILE') or home / '.aws/config').expanduser()
+    source = configparser.RawConfigParser()
+    try:
+        source.read(path)
+    except configparser.Error as error:
+        raise ValueError(f"Cannot read {path}: {error}") from error
+    result = configparser.RawConfigParser()
+    sessions = set()
+    for section in source.sections():
+        if section.startswith('sso-session ') and matches_portal(source.get(section, 'sso_start_url', fallback=''), settings):
+            sessions.add(section[len('sso-session '):])
+            result[section] = {k:v for k,v in source.items(section) if k in KEYS}
+    for section in source.sections():
+        if section == 'default' or section.startswith('profile '):
+            if source.get(section, 'sso_session', fallback='') in sessions or matches_portal(source.get(section, 'sso_start_url', fallback=''), settings):
+                result[section] = {k:v for k,v in source.items(section) if k in KEYS}
+    if not sessions:
+        result['sso-session ' + settings['session']] = {'sso_start_url':settings['start_url'],
+                                     'sso_region':settings['region'],
+                                     'sso_registration_scopes':'sso:account:access'}
+    output = io.StringIO()
+    result.write(output)
+    for agent in agents:
+        target = root / 'tools' / agent / 'jeap-aws-config'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(output.getvalue())
+        target.chmod(0o600)

@@ -1,0 +1,21 @@
+{
+  "allow_hosts": [
+    "github.com",
+    "api.github.com",
+    "repo.maven.apache.org",
+    "registry.npmjs.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "docker.io",
+    "auth.docker.io",
+    "registry-1.docker.io",
+    "index.docker.io",
+    "hub.docker.com",
+    "production.cloudfront.docker.com",
+    "production.cloudflare.docker.com",
+    "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com"
+  ],
+  "direct_hosts": [],
+  "organization": "",
+  "development_profile": "full"
+}
