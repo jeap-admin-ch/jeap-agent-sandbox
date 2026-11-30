@@ -54,3 +54,24 @@ sso_start_url=https://other.awsapps.com/start
                 configure_aws(Path(tmp) / 'enclave', Path(tmp) / 'host', ('codex',),
                               {'start_url': 'https://example.awsapps.com/start', 'region': 'eu-central-2', 'session': 'example'})
             self.assertIn('[profile example-read]', (Path(tmp) / 'enclave/tools/codex/jeap-aws-config').read_text())
+
+    def test_preset_session_name_is_available_and_used_by_imported_profiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            host_config = root / 'config'
+            host_config.write_text('[sso-session corporate]\n'
+                                   'sso_start_url=https://nivel.awsapps.com/start\n'
+                                   'sso_region=eu-central-2\n'
+                                   'sso_registration_scopes=sso:account:access\n'
+                                   '[profile work]\nsso_session=corporate\n'
+                                   'sso_account_id=123456789012\nsso_role_name=ReadOnly\n')
+            with patch.dict(os.environ, AWS_CONFIG_FILE=str(host_config)):
+                configure_aws(root / 'enclave', root, ('codex',),
+                              {'start_url': 'https://nivel.awsapps.com/start',
+                               'region': 'eu-central-2', 'session': 'nivel'})
+            import configparser
+            config = configparser.RawConfigParser()
+            config.read(root / 'enclave/tools/codex/jeap-aws-config')
+            self.assertEqual(config['sso-session nivel']['sso_region'], 'eu-central-2')
+            self.assertEqual(config['profile work']['sso_session'], 'nivel')
+            self.assertEqual(config['profile work']['sso_role_name'], 'ReadOnly')
