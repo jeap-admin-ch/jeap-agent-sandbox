@@ -131,6 +131,9 @@ jeap-agent-sandbox claude
 jeap-agent-sandbox opencode
 ```
 
+For OpenCode, configured plugin packages are downloaded on first use, and later
+sessions from the same project directory can reuse the package cache.
+
 The first start may take longer while images and packages are built. To see more
 build output, choose the matching command:
 
