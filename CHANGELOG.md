@@ -7,6 +7,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Private Podman uses its packaged registry configuration and signature policy
+  without requiring `/etc/containers` on the host.
+- Agent installation steps receive the host CA build secret for curl and Node.js,
+  including multiline Dockerfile instructions with npm cache mounts.
+
 ### Added
 
 - Isolated Linux sessions for Codex, GitHub Copilot, Claude Code and OpenCode,

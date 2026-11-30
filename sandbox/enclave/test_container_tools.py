@@ -39,7 +39,8 @@ class ToolchainArchive(unittest.TestCase):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / tools.VERSION).mkdir()
+            (root / tools.VERSION / 'etc/containers').mkdir(parents=True)
+            (root / tools.VERSION / 'etc/containers/policy.json').write_text('{}')
             (root / 'v0.0.1/usr').mkdir(parents=True)
             (root / 'storage').mkdir()
             with patch.object(tools, 'location', return_value=root), \
@@ -49,4 +50,31 @@ class ToolchainArchive(unittest.TestCase):
                     patch('sys.stdout', new_callable=io.StringIO):
                 tools.install()
             self.assertEqual(sorted(p.name for p in root.iterdir() if p.is_dir()),
-                             sorted(['bin', 'storage', tools.VERSION]))
+                             sorted(['bin', 'config', 'storage', tools.VERSION]))
+
+    def test_wrapper_uses_packaged_registry_and_signature_policy_without_host_config(self):
+        import json
+        import os
+        import subprocess
+        import install_container_tools as tools
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory(prefix='private tools ') as tmp:
+            root = Path(tmp)
+            package = root / tools.VERSION
+            (package / 'etc/containers').mkdir(parents=True)
+            (package / 'etc/containers/policy.json').write_text('{"default": []}')
+            binary = package / 'usr/local/bin/podman'
+            binary.parent.mkdir(parents=True)
+            binary.write_text('#!/usr/bin/env python3\nimport os,sys,json\n'
+                              'print(json.dumps([os.environ["CONTAINERS_REGISTRIES_CONF"], os.environ["XDG_CONFIG_HOME"], sys.argv[1:]]))\n')
+            binary.chmod(0o755)
+            with patch.object(tools, 'location', return_value=root), \
+                    patch.object(tools.platform, 'machine', return_value='x86_64'), \
+                    patch.object(tools.os, 'getuid', return_value=1000):
+                wrapper = tools.install()
+            output = subprocess.check_output([str(wrapper), 'build', '-f', 'file with spaces'], text=True,
+                                             env=dict(os.environ, CONTAINERS_REGISTRIES_CONF='/wrong'))
+            registry, config, args = json.loads(output)
+            self.assertEqual((Path(config) / "containers/policy.json").read_text(), '{"default": []}')
+            self.assertEqual(registry, str(package / 'etc/containers/registries.conf'))
+            self.assertEqual(args, ['build', '-f', 'file with spaces'])

@@ -240,3 +240,35 @@ class HostTrustConfiguration(unittest.TestCase):
                     native.load_presets(str(preset))
             preset.write_text(json.dumps({'host_ca_bundle': '/custom/trust.pem'}))
             self.assertEqual(native.load_presets(str(preset))['host_ca_bundle'], '/custom/trust.pem')
+
+class AgentBuildTrust(unittest.TestCase):
+    def test_agent_install_gets_ca_secret_with_and_without_cache_mounts(self):
+        import os
+        import sys
+        from unittest.mock import patch
+        import docker_build
+        for mounts in ('', '--mount=type=cache,id=enclave-npm-${USER_ID}-claude,target=/home/agent/.npm '):
+            with self.subTest(mounts=mounts), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                dockerfile = root / 'Dockerfile'
+                original = ('FROM debian:trixie-slim\nRUN ' + mounts + '\\\n'
+                            '    echo "Agent update stamp: unknown" && \\\n'
+                            '    enclave-install-tool claude "${AGENT_TOOLS}"\n'
+                            'RUN echo unrelated\n')
+                dockerfile.write_text(original)
+                ca = root / 'ca.pem'
+                ca.write_text('test-ca')
+                def inspect(command):
+                    self.assertIn('id=jeap-build-ca,src=' + str(ca), command)
+                    generated = Path(command[command.index('-f') + 1]).read_text()
+                    self.assertIn('RUN --mount=type=secret,id=jeap-build-ca ' + mounts, generated)
+                    for name in ('SSL_CERT_FILE', 'CURL_CA_BUNDLE', 'NODE_EXTRA_CA_CERTS'):
+                        self.assertIn(name + '=/run/secrets/jeap-build-ca', generated)
+                    self.assertIn('enclave-install-tool claude "${AGENT_TOOLS}"', generated)
+                    self.assertIn('RUN echo unrelated\n', generated)
+                    return 0
+                with patch.object(sys, 'argv', ['wrapper', 'podman', 'build', '-f', str(dockerfile), tmp]), \
+                        patch.dict(os.environ, {'JEAP_HOST_CA_BUNDLE': str(ca)}, clear=True), \
+                        patch.object(docker_build.foreground, 'call', side_effect=inspect):
+                    self.assertEqual(docker_build.main(), 0)
+                self.assertEqual(dockerfile.read_text(), original)

@@ -97,11 +97,17 @@ def install(archive=None):
     storage = root / 'storage.conf'
     storage.write_text('[storage]\ndriver="overlay"\ngraphroot=' + quote(root / 'storage') + '\n'
                        'runroot=' + quote(Path('/run/user') / str(os.getuid()) / 'jeap-containers') + '\n')
+    # Isolate image policy/auth configuration from hosts without containers-common.
+    private_config = root / 'config'
+    (private_config / 'containers').mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(package / 'etc/containers/policy.json', private_config / 'containers/policy.json')
     bindir = root / 'bin'
     bindir.mkdir(exist_ok=True)
     wrapper = bindir / 'podman'
     wrapper.write_text('#!/bin/sh\nexport CONTAINERS_CONF=' + shlex.quote(str(config)) + '\n'
                        'export CONTAINERS_STORAGE_CONF=' + shlex.quote(str(storage)) + '\n'
+                       'export CONTAINERS_REGISTRIES_CONF=' + shlex.quote(str(package / 'etc/containers/registries.conf')) + '\n'
+                       'export XDG_CONFIG_HOME=' + shlex.quote(str(private_config)) + '\n'
                        'exec ' + shlex.quote(str(prefix / 'bin/podman')) + ' "$@"\n')
     wrapper.chmod(0o755)
     for previous in root.glob('v*'):

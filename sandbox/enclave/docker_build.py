@@ -180,6 +180,23 @@ def patch_gateway(context):
     entry.write_text(script)
 
 
+def patch_agent_build_trust(source):
+    """Add temporary CA trust to agent installs, preserving RUN cache mounts."""
+    def patch(match):
+        instruction = match.group()
+        logical = instruction.replace('\\\n', ' ')
+        run = re.fullmatch(r'RUN\s+((?:--mount=\S+\s+)*)(.*)', logical)
+        if not run or not run[2].startswith('echo "Agent update stamp:'):
+            return instruction
+        if 'enclave-install-tool ' not in run[2]:
+            return instruction
+        return ('RUN --mount=type=secret,id=jeap-build-ca ' + run[1] +
+                'export SSL_CERT_FILE=/run/secrets/jeap-build-ca '
+                'CURL_CA_BUNDLE=/run/secrets/jeap-build-ca '
+                'NODE_EXTRA_CA_CERTS=/run/secrets/jeap-build-ca && ' + run[2])
+    return re.sub(r'^RUN\b(?:[^\n]*\\\n)*[^\n]*', patch, source, flags=re.M)
+
+
 def main():
     binary, *args = sys.argv[1:]
     args = [repair_auth_sync(arg) for arg in args]
@@ -242,10 +259,12 @@ def main():
     if args[index] == "-":
         return foreground.call([binary, *args])
     source = Path(args[index]).read_text()
+    trusted_source = patch_agent_build_trust(source)
     markers = ("RUN apk upgrade --no-cache ca-certificates-bundle",
                "RUN CGO_ENABLED=0 go build", "RUN FEATURES='dev-tools'")
-    if not any(marker in source for marker in markers):
+    if trusted_source == source and not any(marker in source for marker in markers):
         return foreground.call([binary, *args])
+    source = trusted_source
     bundle = host_ca_bundle()
     for marker in markers:
         cache_mount = ("--mount=type=cache,id=jeap-tool-downloads,target=/var/cache/jeap-tools,sharing=locked "
