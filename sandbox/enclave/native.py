@@ -388,7 +388,12 @@ def start_session(binary, agent, extra, env, settings, snapshot, instructions):
             configure_gateway(profile, staging, env)
             env["JEAP_NATIVE_POLICY"] = "1"
         try:
-            return foreground.call([str(binary), "--tool", agent, *extra], env=env, cwd=workspace)
+            command = [str(binary), "--tool", agent]
+            if workspace is not None:
+                # The private snapshot lives below ~/.local/state, which Enclave
+                # treats as sensitive. Allow only this generated project directory.
+                command += ["--add-sensitive-dir", str(workspace)]
+            return foreground.call([*command, *extra], env=env, cwd=workspace)
         finally:
             if workspace is not None and "--background" not in launcher_part(extra):
                 destination = export_changes(workspace, control)

@@ -290,6 +290,8 @@ class NativeSetup(unittest.TestCase):
                         patch.object(native.foreground, 'call', return_value=0) as call:
                     native.run(agent, ['-p', 'config'])
                     self.assertEqual(call.call_args.kwargs['cwd'], work)
+                    self.assertEqual(call.call_args.args[0][1:5],
+                                     ['--tool', agent, '--add-sensitive-dir', str(work)])
                     export.assert_called_once_with(work, control)
 
     def test_setup_reuses_auth_for_all_agents_without_selecting_login_method(self):

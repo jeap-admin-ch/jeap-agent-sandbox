@@ -406,6 +406,8 @@ instead. Changes immediately affect host files; no snapshot or patch is created.
 Enclave's protection against sensitive mounts remains active, particularly against
 mounting the entire home directory. Explicit additional Enclave mounts also apply
 in snapshot mode.
+The launcher permits only its generated snapshot workspace under `~/.local/state`
+with `--add-sensitive-dir`; it does not permit other sensitive host paths.
 
 ### Runtime agent instructions
 
