@@ -78,6 +78,8 @@ def main():
         target.write_text('#!/bin/sh\nexport JAVA_HOME=/opt/jeap-tools/java\n'
                           'exec /opt/jeap-tools/maven/bin/mvn "$@"\n')
         target.chmod(0o755)
+    if 'java' in selected:
+        shutil.copy2(HERE / 'merge-trust.java', root / 'merge-trust.java')
     (root / 'versions.json').write_text(json.dumps({name: versions[name] for name in selected}, indent=2) + '\n')
     check_env = dict(os.environ)
     # Enclave exposes its separate agent-internal Node during root build phases.

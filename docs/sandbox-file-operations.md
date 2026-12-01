@@ -329,7 +329,9 @@ registry settings take precedence. This separation avoids the
 
 The core trust hook combines the session CA and mounted host CA into
 `~/.cache/jeap-host-ca.pem` and exposes it through
-CA environment variables. The Codex login hook does not write login files.
+CA environment variables and Wget's startup file. The Java hook merges the same
+CA bundle with the session gateway CA and the JDK's public roots in a private
+trust store. The Codex login hook does not write login files.
 
 Optional organization features own service-placeholder files and AWS stores.
 For exact files and credential sources, consult the external feature’s documentation. These hooks are not part of the default sandbox.

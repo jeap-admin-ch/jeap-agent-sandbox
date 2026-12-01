@@ -6,4 +6,4 @@ description: A private rootless engine, activated on demand for each agent sessi
 defaultEnabled: true
 needsRoot: true
 failOnInstallError: true
-aptPackages: [podman, crun, slirp4netns, uidmap, util-linux, python3, apparmor, iptables]
+aptPackages: [podman, crun, slirp4netns, uidmap, util-linux, python3, apparmor, iptables, docker-cli, docker-compose]

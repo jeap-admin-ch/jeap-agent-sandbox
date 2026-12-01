@@ -158,6 +158,8 @@ jeap-agent-sandbox opencode
 Inside the session, run your project's usual tests, such as `mvn test` or
 `./gradlew test`. `DOCKER_HOST` already points to the session's private socket;
 there is no extra feature flag or host Docker socket to configure.
+The image includes Debian's Docker CLI and Compose plugin, so Spring Boot can
+run `docker compose` against the same private engine.
 
 For diagnostics or the bundled PostgreSQL test:
 

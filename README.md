@@ -93,8 +93,8 @@ directly. That mode creates neither a snapshot nor an automatic patch.
 
 Service PATs are substituted by the Enclave gateway. Agent login and AWS SSO
 credentials may be readable inside the container. The host Docker socket is
-never exposed; Testcontainers uses a private, rootless engine per session
-instead. A Docker Compose CLI is not provided.
+never exposed; Testcontainers and Docker Compose use a private, rootless engine
+per session instead.
 See the [architecture](docs/sandbox-architecture.md) for the trust boundaries and
 validation limits.
 

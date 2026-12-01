@@ -168,7 +168,9 @@ on the provider.
 For text, use your terminal's **Ctrl+Shift+C** (copy) and **Ctrl+Shift+V** (paste)
 on Linux, or its context menu. Ctrl+C remains
 the agent's interrupt/cancel key. Copilot defaults to terminal text selection
-unless you explicitly enable its mouse handling.
+unless you explicitly enable its mouse handling. Hold **Shift** while selecting
+text with the mouse or using the terminal's context menu when the agent captures
+mouse input.
 
 ## 4. Test login persistence
 
@@ -347,7 +349,7 @@ also require `direct_hosts`. See the
 | Host MCP command not found inside the container | Install the referenced program in the image; host file paths are not available automatically |
 | `no space left on device` while committing an image | Check free space on the container-store filesystem (`df -h`) and backend cache usage. Builds need temporary space in addition to the final image, especially when assembling language-tool layers. Remove selected unused build caches; do not reset stores or delete session patches. The reported host-network retry does not fix a full disk. |
 | Local changes missing | The snapshot comes from Git HEAD; commit the changes or deliberately use `--mount-workspace` |
-| Testcontainers does not work | Host Docker access is never provided; Testcontainers uses the private engine. Check its prerequisites and current limits in the [nested Testcontainers guide](nested-testcontainers.md). A Docker Compose CLI is not provided |
+| Testcontainers or Compose does not work | Host Docker access is never provided; both use the private engine. Check its prerequisites and current limits in the [nested Testcontainers guide](nested-testcontainers.md) |
 
 When reporting a problem, include the agent, startup command, the output of
 `jeap-agent-sandbox version` and the latest error message. Do not send credential files or tokens.

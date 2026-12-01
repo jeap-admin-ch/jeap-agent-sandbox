@@ -1,4 +1,8 @@
 from pathlib import Path
+import re
+import shutil
+import ssl
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -7,6 +11,26 @@ import docker_build
 
 
 class DevelopmentBuildTrust(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('java') and shutil.which('keytool'), 'Java tooling unavailable')
+    def test_java_trust_merges_each_certificate_in_host_bundle(self):
+        bundle = Path(ssl.get_default_verify_paths().cafile or '/etc/ssl/certs/ca-certificates.crt')
+        if not bundle.is_file():
+            self.skipTest('system PEM bundle unavailable')
+        certificates = re.findall(r'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',
+                                  bundle.read_text(), re.S)
+        if len(certificates) < 2:
+            self.skipTest('system PEM bundle has fewer than two certificates')
+        java_home = Path(shutil.which('java')).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temp:
+            selected = Path(temp) / 'host.pem'
+            selected.write_text('\n'.join(certificates[:2]) + '\n')
+            output = Path(temp) / 'cacerts'
+            subprocess.run(['java', str(Path(__file__).parent / 'development/merge-trust.java'),
+                            str(java_home / 'lib/security/cacerts'), str(selected), str(output)], check=True)
+            result = subprocess.run(['keytool', '-list', '-keystore', str(output), '-storepass', 'changeit'],
+                                    check=True, capture_output=True, text=True)
+            self.assertEqual(result.stdout.count('jeap-'), 2)
+
     def test_tool_downloads_receive_ca_as_secret_and_cache_outside_image(self):
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp) / 'Dockerfile'
