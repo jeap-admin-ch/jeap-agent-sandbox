@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-07
+
 ### Fixed
 
 - Pin the Python CI runner to Ubuntu 24.04 so Python 3.9 remains available,
