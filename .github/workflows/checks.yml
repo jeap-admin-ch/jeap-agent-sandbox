@@ -13,9 +13,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   helpers:
-    runs-on: ubuntu-latest
+    # Python 3.9 is available on 24.04, but not on newer Ubuntu runners.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         python-version: ['3.9', '3.13']
     steps:

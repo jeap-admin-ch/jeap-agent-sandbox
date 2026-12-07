@@ -12,7 +12,7 @@ shellcheck --shell=sh "${fragments[@]}"
 # Every other script declares its shell in the shebang.
 scripts=()
 while IFS= read -r file; do
-    if [[ "$file" != */feature-entrypoint.d/* ]] && head -n 1 "$file" | grep -Eq '^#!.*\b(ba)?sh\b'; then
+    if [[ "$file" != */feature-entrypoint.d/* ]] && grep -Eq '^#!.*\b(ba)?sh\b' < <(head -n 1 "$file"); then
         scripts+=("$file")
     fi
 done < <(git ls-files)
