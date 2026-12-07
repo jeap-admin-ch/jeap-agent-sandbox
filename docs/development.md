@@ -289,7 +289,8 @@ and `jeap-agent-sandbox init` accept repeatable
   v1.0.0 presets/team.json
 ```
 
-Use a published semantic version tag such as `1.0.0` or `v1.0.0`, or a full
+Use a published semantic version tag such as `1.0.0`, `v1.0.0` or
+`sandbox-v1.0.0`, or a full
 40-character commit SHA. Branches and abbreviated SHAs are rejected. Annotated
 and lightweight tags are supported. Prerelease tags such as `v2.0.0-rc.1` must
 be selected explicitly. HTTPS/SSH clone URLs and local Git repository paths are
@@ -376,9 +377,16 @@ jeap-agent-sandbox check-updates
 This command bypasses the cache, with a 30-second total time budget. It reports
 newer stable releases in semantic version order (including major versions),
 and moved or missing selected tags. Build metadata does not affect ordering.
+Updates stay in the selected namespace: `sandbox-v1.0.0` only tracks
+`sandbox-*` releases, while `v1.0.0` and `1.0.0` track ordinary version tags.
+This keeps sandbox bundle releases separate from plugin releases in the same
+repository. Select `sandbox-v1.0.0` explicitly with `preset add --git` to switch
+an existing `v1.0.0` selection to the sandbox release namespace.
 Presets and their bundled features produce one notice. Separately declared Git
 features are also checked. Plain commit pins can be compared when the commit
-has a semantic version tag; otherwise the command reports that no release
+has semantic version tags in exactly one namespace. If both namespaces tag the
+same commit, explicitly select a tag before tracking updates; otherwise the
+command reports that no release
 version can be inferred. Local paths and raw JSON URLs have no Git release
 tracking; reread them explicitly with `init`.
 

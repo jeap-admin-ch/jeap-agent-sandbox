@@ -581,7 +581,7 @@ def main():
         setup.add_argument("--preset", nargs="+", action="extend",
                            help="External presets layered over DEFAULT; JSON paths or HTTPS URLs (repeatable)")
         setup.add_argument("--preset-git", nargs=3, action="append", metavar=("REPOSITORY", "VERSION_OR_COMMIT", "PATH"),
-                           help="Select a semantic version tag or full commit; preset and features share a saved commit pin")
+                           help="Select a version tag (vX.Y.Z or sandbox-vX.Y.Z) or full commit; preset and features share a saved commit pin")
         setup.add_argument("--dev-profile", help="full, core, java-25, node-24, python-3.13 or comma-separated")
         options = setup.parse_args(extra)
         previous = read_json(config_root() / "preset-state.json")

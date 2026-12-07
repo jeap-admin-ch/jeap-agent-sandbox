@@ -7,6 +7,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- Accept `sandbox-vX.Y.Z` tags for Git presets and features, including installer
+  selection and `preset add --git`. Update checks and confirmed updates stay
+  within the selected release namespace, separate from ordinary plugin tags.
+
 ## [0.1.0] - 2026-12-07
 
 ### Fixed

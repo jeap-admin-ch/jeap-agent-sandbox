@@ -68,7 +68,7 @@ def main():
     parser.add_argument("--preset", nargs="+", action="extend",
                         help="External presets layered over DEFAULT (existing selection is preserved when omitted)")
     parser.add_argument("--preset-git", nargs=3, action="append", metavar=("REPOSITORY", "VERSION_OR_COMMIT", "PATH"),
-                        help="Select a semantic version tag or full commit for the preset and its features")
+                        help="Select a version tag (vX.Y.Z or sandbox-vX.Y.Z) or full commit for the preset and its features")
     parser.add_argument("--dev-profile", help="full (default), core, java-25, node-24, python-3.13 or comma-separated")
     args = parser.parse_args()
     source = Path(__file__).resolve().parent

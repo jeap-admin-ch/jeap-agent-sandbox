@@ -311,6 +311,55 @@ class SemanticReleases(GitFixture):
         with self.assertRaises(ValueError):
             native.load_presets([{'git': str(self.repo), 'ref': 'v9.9.9', 'path': 'presets/team.json'}])
 
+    def test_sandbox_tag_resolves_preset_and_bundled_feature(self):
+        self.git('tag', '-a', 'sandbox-v1.0.0', '-m', 'sandbox release')
+        self.initialize(['DEFAULT', {**self.source, 'ref': 'sandbox-v1.0.0'}])
+        state = native.read_json(self.root / 'preset-state.json')
+        self.assertEqual(state['sources'][1]['tag'], 'sandbox-v1.0.0')
+        self.assertEqual(state['sources'][1]['ref'], self.commit)
+        self.assertEqual(state['git_features']['demo']['tag'], 'sandbox-v1.0.0')
+
+    def test_updates_and_prompt_keep_namespaces_separate_at_same_commit(self):
+        from git_presets import check_updates
+        for tag in ('v1.0.0', 'sandbox-v1.0.0'):
+            self.git('tag', tag)
+        self.initialize([{**self.source, 'ref': 'sandbox-v1.0.0'}])
+        state = native.read_json(self.root / 'preset-state.json')
+        state['sources'].append({**self.source, 'tag': 'v1.0.0', 'path': 'presets/plugin.json'})
+        native.write_json(self.root / 'preset-state.json', state)
+        self.preset.write_text('{"allow_hosts": ["updated.example"]}')
+        next_commit = self.commit_files('releases')
+        for tag in ('sandbox-v1.1.0', 'sandbox-v2.0.0-rc.1', 'v9.0.0'):
+            self.git('tag', tag)
+        messages = check_updates(self.root, force=True)
+        self.assertEqual(len(messages), 2)
+        self.assertTrue(any('sandbox-v1.0.0 -> sandbox-v1.1.0' in m for m in messages))
+        self.assertTrue(any('v1.0.0 -> v9.0.0' in m for m in messages))
+        result, apply, _ = self.offer('yes')
+        self.assertTrue(result)
+        apply.assert_called_once_with([
+            'DEFAULT',
+            {**self.source, 'ref': next_commit, 'tag': 'sandbox-v1.1.0'},
+            {**self.source, 'ref': next_commit, 'tag': 'v9.0.0', 'path': 'presets/plugin.json'},
+        ])
+
+    def test_commit_with_multiple_tag_namespaces_requires_explicit_selection(self):
+        from git_presets import check_updates
+        for tag in ('v1.0.0', 'sandbox-v1.0.0', 'sandbox-v1.1.0'):
+            self.git('tag', tag)
+        self.initialize([self.source])
+        candidates = []
+        messages = check_updates(self.root, force=True, candidates=candidates)
+        self.assertIn('select an explicit release tag', messages[0])
+        self.assertEqual(candidates, [])
+
+    def test_sandbox_release_tags_keep_semver_validation(self):
+        from git_presets import release_version, semver
+        self.assertEqual(release_version('sandbox-v1.2.3-rc.1+build.2'), semver('1.2.3-rc.1'))
+        for tag in ('sandbox-main', 'sandbox-v01.0.0', 'sandbox-v1.0.0-01', 'other-v1.0.0'):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                git_source({**self.source, 'ref': tag})
+
     def test_preset_version_is_validated(self):
         self.preset.write_text('{"version":"1.0.0"}')
         native.load_presets(str(self.preset))

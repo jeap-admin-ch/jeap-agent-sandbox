@@ -16,10 +16,10 @@ def git_source(value):
     if not isinstance(value, dict) or not {'git', 'ref', 'path'} <= set(value) or set(value) - {'git', 'ref', 'path', 'tag'}:
         raise ValueError('Git sources require git, ref and path (and optionally a resolved tag)')
     remote, commit, path = (value[key] for key in ('git', 'ref', 'path'))
-    if not isinstance(commit, str) or not (is_commit(commit) or semver(commit)):
-        raise ValueError('Git ref must be a full 40-character commit SHA or a semantic version tag')
-    if 'tag' in value and (not is_commit(commit) or not semver(value['tag'])):
-        raise ValueError('A saved tag requires a resolved commit and a semantic version tag')
+    if not isinstance(commit, str) or not (is_commit(commit) or release_version(commit)):
+        raise ValueError('Git ref must be a full 40-character commit SHA or a semantic version tag (vX.Y.Z or sandbox-vX.Y.Z)')
+    if 'tag' in value and (not is_commit(commit) or not release_version(value['tag'])):
+        raise ValueError('A saved tag requires a resolved commit and a semantic version tag (vX.Y.Z or sandbox-vX.Y.Z)')
     if (not isinstance(path, str) or not path or '\\' in path
             or PurePosixPath(path).is_absolute() or '..' in PurePosixPath(path).parts
             or path == '.' or any(ord(c) < 32 for c in path)):
@@ -108,6 +108,15 @@ def semver(value):
             tuple((0, int(part)) if part.isdigit() else (1, part) for part in parts))
 
 
+def release_version(tag):
+    """Accept ordinary SemVer tags and the separate sandbox release namespace."""
+    return semver(tag.removeprefix('sandbox-')) if isinstance(tag, str) else None
+
+
+def tag_namespace(tag):
+    return 'sandbox' if tag and tag.startswith('sandbox-') else 'default'
+
+
 GIT_PROTOCOLS = 'https:ssh:file'
 
 
@@ -134,7 +143,7 @@ def remote_tags(remote, timeout=10):
         name = fields[1][10:]
         target = peeled if name.endswith('^{}') else tags
         name = name.removesuffix('^{}')
-        if semver(name):
+        if release_version(name):
             target[name] = fields[0].lower()
     tags.update(peeled)
     return tags
@@ -163,7 +172,7 @@ def check_updates(root, force=False, candidates=None):
     selections = {}
     for value in sources:
         source = git_source(value)
-        selections.setdefault((source['git'], source['ref']), source)
+        selections.setdefault((source['git'], source['ref'], source.get('tag')), source)
     cache_path = root / 'release-check.json'
     try:
         cache = json.loads(cache_path.read_text())
@@ -174,7 +183,7 @@ def check_updates(root, force=False, candidates=None):
     messages = []
     queried = set()
     deadline = time.monotonic() + (30 if force else 5)
-    for (remote, commit), source in selections.items():
+    for (remote, commit, selected), source in selections.items():
         key = hashlib.sha256(remote.encode()).hexdigest()
         entry = cache.get(key, {})
         if not isinstance(entry, dict) or not isinstance(entry.get('checked', 0), (int, float)):
@@ -199,19 +208,24 @@ def check_updates(root, force=False, candidates=None):
         tags = entry.get('tags', {})
         if not isinstance(tags, dict):
             tags = {}
-        tags = {tag: sha for tag, sha in tags.items() if semver(tag) and is_commit(sha)}
-        selected = source.get('tag')
+        tags = {tag: sha for tag, sha in tags.items() if release_version(tag) and is_commit(sha)}
         if selected and tags.get(selected) != commit:
             status = 'moved' if selected in tags else 'missing'
             messages.append(f'Release tag {selected} is {status}: {source["path"]}. Keeping installed commit {commit[:12]}.')
             continue
-        current = selected or max((tag for tag, sha in tags.items() if sha == commit), key=semver, default=None)
-        stable = [tag for tag in tags if semver(tag)[3]]
-        latest = max(stable, key=semver, default=None)
-        if current and latest and semver(latest) > semver(current):
-            major = ' (major version)' if semver(latest)[0] > semver(current)[0] else ''
+        matching = [tag for tag, sha in tags.items() if sha == commit]
+        if not selected and len({tag_namespace(tag) for tag in matching}) > 1:
+            messages.append(f'{source["path"]}: commit has tags in multiple release namespaces; '
+                            'select an explicit release tag to track updates.')
+            continue
+        current = selected or max(matching, key=release_version, default=None)
+        stable = [tag for tag in tags if release_version(tag)[3]
+                  and tag_namespace(tag) == tag_namespace(current)]
+        latest = max(stable, key=release_version, default=None)
+        if current and latest and release_version(latest) > release_version(current):
+            major = ' (major version)' if release_version(latest)[0] > release_version(current)[0] else ''
             if candidates is not None:
-                candidates.append({'git': remote, 'ref': commit, 'tag': latest, 'commit': tags[latest]})
+                candidates.append({'git': remote, 'ref': commit, 'tag': latest, 'commit': tags[latest], 'source_tag': selected})
             messages.append(f'Update available: {source["path"]}: {current} -> {latest}{major}. '
                             'Select the new tag with init to update the preset and its features.')
         elif force:
@@ -253,9 +267,9 @@ def offer_updates(root, apply):
         messages = check_updates(root, candidates=candidates)
         state = json.loads((root / 'preset-state.json').read_text())
         sources = state.get('sources', [])
-        updates = {(item['git'], item['ref']): item for item in candidates}
+        updates = {(item['git'], item['ref'], item.get('source_tag')): item for item in candidates}
         selected = [value for value in sources if isinstance(value, dict)
-                    and (value['git'], value['ref']) in updates]
+                    and (value['git'], value['ref'], value.get('tag')) in updates]
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return False
     for message in messages:
@@ -263,7 +277,7 @@ def offer_updates(root, apply):
     if not selected:
         return False  # Standalone feature declarations must be changed in their owning preset.
     for value in selected:
-        print(f"Ready to update: {value['path']} -> {updates[(value['git'], value['ref'])]['tag']}", file=sys.stderr)
+        print(f"Ready to update: {value['path']} -> {updates[(value['git'], value['ref'], value.get('tag'))]['tag']}", file=sys.stderr)
     print('Update these presets and their bundled features now? [y/N] ', end='', file=sys.stderr, flush=True)
     try:
         accepted = input().strip().lower() in ('y', 'yes')
@@ -277,7 +291,7 @@ def offer_updates(root, apply):
     tags = {remote: remote_tags(remote) for remote in dict.fromkeys(value['git'] for value in selected)}
     replacement = []
     for value in sources:
-        update = updates.get((value['git'], value['ref'])) if isinstance(value, dict) else None
+        update = updates.get((value['git'], value['ref'], value.get('tag'))) if isinstance(value, dict) else None
         if update:
             if tags[value['git']].get(update['tag']) != update['commit']:
                 raise ValueError(f"Release tag {update['tag']} changed since the update notice; run check-updates again")
