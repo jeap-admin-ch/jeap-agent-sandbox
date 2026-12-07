@@ -4,7 +4,7 @@ This inventory describes which files jEAP Agent Sandbox reads, copies, creates,
 replaces, mounts and deletes. It is based on the code in
 [`sandbox/enclave/`](../sandbox/enclave/README.md). The integration with the
 native Enclave runtime targets revision
-`e8ce58acf4f92794e0948deb7feb0730c047c56f`.
+`acd2dbde019cc8ff646be9638e9e2057fc3b3865`.
 
 The scope covers explicit starter file operations and the associated Enclave
 stores. It does not enumerate every internal file created by package managers,

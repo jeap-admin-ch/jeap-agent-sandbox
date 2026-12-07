@@ -10,7 +10,7 @@ protects the original checkout from direct changes. Eclipse Enclave and its
 rootless Podman backend, together with the private-engine policies, provide isolation.
 
 The implementation targets Enclave revision
-`e8ce58acf4f92794e0948deb7feb0730c047c56f`. OpenCode V2 (`@opencode/cli`) is
+`acd2dbde019cc8ff646be9638e9e2057fc3b3865`. OpenCode V2 (`@opencode/cli`) is
 installed through a native tool file override; the pinned version is listed in the
 [launcher README](../sandbox/enclave/README.md). The other agents use
 the installation provided by the pinned Enclave version.
@@ -187,7 +187,7 @@ status and patch application. See the [user how-to](sandbox-howto.md) for the pr
 
 ## Sources and version scope
 
-- [Pinned Enclave source](https://github.com/eclipse-enclave/enclave/tree/e8ce58acf4f92794e0948deb7feb0730c047c56f): the basis for native stores, tool files and compatibility adjustments.
+- [Pinned Enclave source](https://github.com/eclipse-enclave/enclave/tree/acd2dbde019cc8ff646be9638e9e2057fc3b3865): the basis for native stores, tool files and compatibility adjustments.
 - [Enclave configuration](https://enclave.eclipse.dev/docs/configuration/): native options; if it differs, the pinned source is authoritative for this project.
 - [OpenCode plugins](https://opencode.ai/docs/plugins/) and [plugin structure](https://opencode.ai/docs/build/plugins/): V2 package references, local directories and activation rules.
 - [OpenCode CLI](https://www.npmjs.com/package/@opencode/cli): the package used by the tool override.

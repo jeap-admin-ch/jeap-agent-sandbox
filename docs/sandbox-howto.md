@@ -94,7 +94,7 @@ URL in `runtime-lock.json`. This URL does not follow the latest sandbox release,
 so older checkouts keep using their reviewed binary. The runtime asset must have
 been published; otherwise use the matching release bundle or `--runtime`.
 The currently reviewed revision is
-`e8ce58acf4f92794e0948deb7feb0730c047c56f`.
+`acd2dbde019cc8ff646be9638e9e2057fc3b3865`.
 
 On an administrator-managed machine, `--skip-host-setup` skips system changes;
 final diagnostics still require the host to be ready. `--help` lists all options.

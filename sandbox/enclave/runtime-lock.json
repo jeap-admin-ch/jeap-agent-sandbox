@@ -1,6 +1,6 @@
 {
-  "revision": "e8ce58acf4f92794e0948deb7feb0730c047c56f",
+  "revision": "acd2dbde019cc8ff646be9638e9e2057fc3b3865",
   "platform": "linux-amd64",
-  "sha256": "faa38e8dcca7974205a2c1f7c32befdfa83ab1b1bdbb602ee6ab0fd6b0329ac3",
-  "url": "https://github.com/jeap-admin-ch/jeap-agent-sandbox/releases/download/runtime-e8ce58acf4f92794e0948deb7feb0730c047c56f/enclave-linux-amd64"
+  "sha256": "b81b0eefedbbf596fec04e9d2a807fb70a2239ca9f4f2eea20530e22eb30ede3",
+  "url": "https://github.com/jeap-admin-ch/jeap-agent-sandbox/releases/download/runtime-acd2dbde019cc8ff646be9638e9e2057fc3b3865/enclave-linux-amd64"
 }

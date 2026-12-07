@@ -9,6 +9,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Pin the Python CI runner to Ubuntu 24.04 so Python 3.9 remains available,
+  and run matrix jobs independently when one fails.
 - Private Podman uses its packaged registry configuration and signature policy
   without requiring `/etc/containers` on the host.
 - Agent installation steps receive the host CA build secret for curl and Node.js,
@@ -26,6 +28,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Gateway networking with proxy, custom CA and service credential support.
 - CI checks, reproducible releases with provenance attestations, and installation,
   architecture and extension documentation.
+
+### Changed
+
+- Update the pinned Enclave runtime to `acd2dbde019cc8ff646be9638e9e2057fc3b3865`,
+  including fixes for Docker DNS rules, SSH key persistence, strict feature
+  installation and OAuth callback port checks.
 
 ### Security
 

@@ -10,7 +10,7 @@ Supported agents are `codex`, `claude`, `copilot` and `opencode`.
 `DEFAULT` is organization-independent; integrations are opt-in external presets.
 
 The implementation targets Enclave revision
-`e8ce58acf4f92794e0948deb7feb0730c047c56f`. Our compatibility adjustments have
+`acd2dbde019cc8ff646be9638e9e2057fc3b3865`. Our compatibility adjustments have
 been checked against this version; upgrading Enclave requires another review.
 
 ## In this reference
