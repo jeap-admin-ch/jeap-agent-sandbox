@@ -1,5 +1,6 @@
 import copy
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -48,7 +49,7 @@ class PrivateToolchainSelection(unittest.TestCase):
     def select(self, system=None):
         output = json.dumps(system) if system else ''
         with patch('shutil.which', return_value='/usr/bin/podman' if system else None), \
-                patch('subprocess.check_output', return_value=output):
+                patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0, output, '')):
             return nested_setup.needs_private_toolchain()
 
     def test_existing_toolchain_is_always_refreshed_so_pin_changes_apply(self):
@@ -63,6 +64,30 @@ class PrivateToolchainSelection(unittest.TestCase):
         self.assertTrue(self.select())
         self.info['version']['Version'] = '4.9.3'
         self.assertTrue(self.select(self.info))
+
+    def test_lock_errors_on_success_select_private_toolchain_without_forwarding_stderr(self):
+        result = subprocess.CompletedProcess([], 0, json.dumps(self.info),
+                                             'ERRO[0000] error acquiring lock 13: file exists\n')
+        with patch('shutil.which', return_value='/usr/bin/podman'), \
+                patch('subprocess.run', return_value=result) as run:
+            self.assertTrue(nested_setup.needs_private_toolchain())
+        run.assert_called_once_with(['/usr/bin/podman', 'info', '--format=json'],
+                                    capture_output=True, text=True, timeout=20, check=True)
+
+    def test_failed_or_timed_out_probe_falls_back_to_private_toolchain(self):
+        for error in (subprocess.CalledProcessError(125, 'podman'),
+                      subprocess.TimeoutExpired('podman', 20)):
+            with self.subTest(error=type(error).__name__), \
+                    patch('shutil.which', return_value='/usr/bin/podman'), \
+                    patch('subprocess.run', side_effect=error):
+                self.assertTrue(nested_setup.needs_private_toolchain())
+
+    def test_existing_private_toolchain_does_not_probe_system_store(self):
+        self.managed.parent.mkdir()
+        self.managed.touch()
+        with patch('subprocess.run') as run:
+            self.assertTrue(nested_setup.needs_private_toolchain())
+        run.assert_not_called()
 
 
 class SessionAdapter(unittest.TestCase):

@@ -52,9 +52,15 @@ def needs_private_toolchain():
     if not podman:
         return True
     try:
-        validate_engine(json.loads(subprocess.check_output([podman, 'info', '--format=json'],
-                                                           text=True, timeout=20)))
+        # A broken system store can emit lock errors even with exit status 0.
+        # Keep this optional probe quiet and use our separate store instead.
+        result = subprocess.run([podman, 'info', '--format=json'],
+                                capture_output=True, text=True, timeout=20, check=True)
+        if result.stderr.strip():
+            raise ValueError('System Podman reported diagnostics')
+        validate_engine(json.loads(result.stdout))
     except (ValueError, OSError, subprocess.SubprocessError):
+        print('System Podman is unsuitable or reported problems; using the private sandbox toolchain.')
         return True
     return False
 
