@@ -58,7 +58,7 @@ jobs:
         run: |
           python3 -c 'import sys; from pathlib import Path; import docker_build; docker_build.patch_gateway(Path(sys.argv[1]))' "$RUNNER_TEMP/enclave"
           cp gateway_upstream_test.go "$RUNNER_TEMP/enclave/internal/gateway/mitm/"
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ runner.temp }}/enclave/go.mod
           cache: false
