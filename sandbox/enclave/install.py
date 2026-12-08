@@ -123,8 +123,9 @@ def main():
     if not diagnose(runtime):
         raise ValueError('Launcher installed, but host setup is incomplete. Resolve the diagnostic above and run jeap-agent-sandbox doctor.')
     configure_path(yes=args.yes)
-    print('Installation complete. Change to your project directory and run:')
-    print('  ' + str(bindir / 'jeap-agent-sandbox') + ' codex')
+    print('Installation complete. Change to your project directory and start your preferred agent:')
+    for agent in ('claude', 'codex', 'copilot', 'opencode'):
+        print('  ' + str(bindir / 'jeap-agent-sandbox') + ' ' + agent)
     print('The first session builds images and may ask you to sign in to your agent.')
 
 
