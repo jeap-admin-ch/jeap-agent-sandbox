@@ -96,6 +96,10 @@ def prepare_claude(home, project, stage):
     selected = {}
     payload = stage / 'payload'
     payload.mkdir()
+    # Native Enclave imports settings.json, including commands that reference
+    # $HOME/.claude/hooks. Carry their scripts along without disabling hooks.
+    if (source / 'hooks').is_dir():
+        copy_tree(source / 'hooks', payload / 'hooks')
     plugins = data.get('plugins', {})
     if not isinstance(plugins, dict) or not all(isinstance(records, list) for records in plugins.values()):
         raise ValueError(f'Unsupported Claude plugin registry layout: {installed}')

@@ -96,6 +96,62 @@ class PluginImport(unittest.TestCase):
         self.assertEqual(json.loads((target / 'plugins/installed_plugins.json').read_text())['plugins'], {})
         self.assertFalse((Path(imported['installPath']) / '.mcp.json').exists())
 
+    def test_claude_hook_runs_after_import_and_keeps_its_gate(self):
+        source = self.host / '.claude'
+        script = source / 'hooks/sonar-commit-gate.py'
+        self.asset(script, 'import json, sys\n'
+                   'command = json.load(sys.stdin)["tool_input"]["command"]\n'
+                   'sys.exit(2 if command.startswith("git commit") else 0)\n')
+        script.chmod(0o755)
+        settings = {'hooks': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [{
+            'type': 'command',
+            'command': 'python3 "$HOME/.claude/hooks/sonar-commit-gate.py"'}]}]}}
+        self.asset(self.container / '.claude/settings.json', json.dumps(settings))
+        import_plugins(self.root, self.host, 'claude', self.project)
+        target = self.enter('claude')
+        self.assertEqual(json.loads((target / 'settings.json').read_text()), settings)
+        self.assertTrue(os.access(target / 'hooks/sonar-commit-gate.py', os.X_OK))
+        hook = settings['hooks']['PreToolUse'][0]['hooks'][0]['command']
+        for command, expected in (('echo hello', 0), ('git commit -m test', 2)):
+            result = subprocess.run(['sh', '-c', hook],
+                                    env=dict(os.environ, HOME=str(self.container)),
+                                    input=json.dumps({'tool_input': {'command': command}}),
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, expected, result.stderr)
+        self.asset(target / 'hooks/container-only.py', 'keep')
+        script.unlink()
+        import_plugins(self.root, self.host, 'claude', self.project)
+        self.enter('claude')
+        self.assertFalse((target / 'hooks/sonar-commit-gate.py').exists())
+        self.assertTrue((target / 'hooks/container-only.py').exists())
+
+    def test_claude_hooks_follow_config_directory_and_reject_external_links(self):
+        source = self.host / 'custom-claude'
+        self.asset(source / 'hooks/gate.py', 'pass')
+        with patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(source)):
+            import_plugins(self.root, self.host, 'claude', self.project)
+            target = self.enter('claude')
+            self.assertEqual((target / 'hooks/gate.py').read_text(), 'pass')
+            self.asset(self.host / 'outside', 'not a hook')
+            (source / 'hooks/escape').symlink_to(self.host / 'outside')
+            with self.assertRaisesRegex(ValueError, 'leaves imported tree'):
+                import_plugins(self.root, self.host, 'claude', self.project)
+            self.assertEqual((target / 'hooks/gate.py').read_text(), 'pass')
+
+    def test_claude_mouse_default_preserves_explicit_environment(self):
+        script = Path(__file__).parent / 'agent-support/feature-entrypoint.d/zz-agent-plugins.sh'
+        for agent, explicit, expected in (('claude', None, '1'), ('claude', '0', '0'),
+                                          ('claude', '1', '1'), ('codex', None, 'unset')):
+            with self.subTest(agent=agent, explicit=explicit):
+                env = dict(os.environ, HOME=str(self.container), TOOL=agent)
+                env.pop('CLAUDE_CODE_DISABLE_MOUSE', None)
+                if explicit is not None:
+                    env['CLAUDE_CODE_DISABLE_MOUSE'] = explicit
+                result = subprocess.check_output([
+                    'sh', '-c', '. "$1"; printf "%s" "${CLAUDE_CODE_DISABLE_MOUSE-unset}"',
+                    'test', str(script)], env=env, text=True)
+                self.assertEqual(result, expected)
+
     def test_local_codex_marketplace_is_copied_and_rebased(self):
         local = self.base / 'local-marketplace'
         self.asset(local / '.agents/plugins/marketplace.json', '{}')

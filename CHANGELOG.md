@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Import Claude's user hook scripts alongside its settings, preserving hook gates
+  and refreshing previously imported files on subsequent starts.
+- Default Claude to terminal-native mouse selection, preserving explicit mouse
+  settings.
+- Allow the Confluent Maven repository in DEFAULT so Kafka serializer dependencies
+  can be resolved by messaging projects.
+
+### Added
+
+- Document inspection and targeted cleanup of dangling images in the private
+  Podman store, without resetting the sandbox or deleting shared build caches.
+
 ## [0.2.3] - 2026-12-08
 
 ### Fixed

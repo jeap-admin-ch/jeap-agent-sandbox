@@ -167,8 +167,12 @@ on the provider.
 
 For text, use your terminal's **Ctrl+Shift+C** (copy) and **Ctrl+Shift+V** (paste)
 on Linux, or its context menu. Ctrl+C remains
-the agent's interrupt/cancel key. Copilot defaults to terminal text selection
-unless you explicitly enable its mouse handling. Hold **Shift** while selecting
+the agent's interrupt/cancel key. Copilot and Claude default to terminal text selection
+unless you explicitly enable their mouse handling. For Claude the entrypoint
+defaults `CLAUDE_CODE_DISABLE_MOUSE=1`; set it to `0` in the `env` section of
+your Claude settings to restore in-app mouse controls. This uses Claude's
+[documented mouse setting](https://code.claude.com/docs/en/env-vars), not a sandbox
+security restriction. Hold **Shift** while selecting
 text with the mouse or using the terminal's context menu when the agent captures
 mouse input.
 
@@ -302,6 +306,12 @@ Git presets use `preset add --git REPOSITORY TAG PATH` and
 [preset command reference](enclave.md#add-or-remove-a-preset) for matching rules.
 
 
+The DEFAULT network preset includes `packages.confluent.io` for Confluent Maven
+dependencies such as `kafka-avro-serializer`. After upgrading from an older
+release, `init` refreshes this policy; start a new session to use it. External
+presets can add other repositories with `allow_hosts` without replacing Maven
+repositories or disabling TLS verification.
+
 Rerun the remote installer to install a newer published sandbox release. From a
 source checkout, run `./install` after updating the checkout. A matching verified
 runtime is reused automatically. Saved preset selection is retained unless you
@@ -320,6 +330,36 @@ the previously selected external preset sources. Updating a local organization
 checkout requires another `init`; it does not require reinstalling the core.
 New feature/tool files may trigger an image rebuild. See the
 [overwrite rules](enclave.md#generated-configuration-and-special-overwrite-rules).
+
+### Inspect and reclaim image storage
+
+Build layers and download caches are reused between sessions. The installer does
+not automatically delete them: builds happen on agent startup, and intermediate
+layers can still be required by the finished image. Stop all sandbox sessions
+and builds before maintenance.
+
+For the default private Podman installation, inspect usage and prune dangling
+images with:
+
+```sh
+~/.local/lib/jeap-agent-sandbox/container-tools/bin/podman system df
+~/.local/lib/jeap-agent-sandbox/container-tools/bin/podman image prune
+```
+
+Use the wrapper under your configured installation root if it differs. The
+wrapper selects the dedicated sandbox store; an unrelated `docker` or `podman`
+command may target a different store. `image prune` prompts before deleting
+dangling images and retains tagged images, including finished `enclave-*` images.
+It does not remove layers still needed by other images or persistent build-cache
+mounts. See [Podman's prune documentation](https://docs.podman.io/en/latest/markdown/podman-image-prune.1.html).
+
+Do not use `system reset` for routine cleanup: it removes the store's containers,
+images and volumes. Do not delete `/var/tmp/buildah-cache-UID` directly: it can
+contain persistent caches used by other builds. Discarding caches also means
+future builds need to download and build them again. Keep enough free space for
+both the retained images and a new build; past image sizes are not an upper bound.
+
+### Adjust configuration
 
 To combine public defaults with team settings, use
 `jeap-agent-sandbox init --preset https://config.example.org/team.json ./local.json`.

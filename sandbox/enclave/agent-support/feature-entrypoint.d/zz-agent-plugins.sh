@@ -4,6 +4,10 @@ case "${TOOL:-}" in
     codex|claude|opencode) ;;
     *) return 0 2>/dev/null || exit 0 ;;
 esac
+# Keep terminal-native selection unless the user explicitly chooses mouse input.
+if [ "${TOOL:-}" = claude ]; then
+    export CLAUDE_CODE_DISABLE_MOUSE="${CLAUDE_CODE_DISABLE_MOUSE-1}"
+fi
 python3 - <<'PY'
 import json
 import os
@@ -29,6 +33,8 @@ def write_json(path, data):
 def allowed(name):
     path = PurePosixPath(name)
     prefixes = ('plugins/cache/', '.tmp/marketplaces/', 'jeap-local-marketplaces/') if agent == 'codex' else ('plugins/jeap-imported/',)
+    if agent == 'claude':
+        prefixes += ('hooks/',)
     if agent == 'opencode':
         prefixes = ('plugins/', 'plugin/', 'jeap-local-plugins/', 'skills/', 'skill/',
                     'agents/', 'agent/', 'commands/', 'command/', 'tools/', 'tool/', 'themes/')

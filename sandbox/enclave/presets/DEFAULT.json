@@ -3,6 +3,7 @@
     "github.com",
     "api.github.com",
     "repo.maven.apache.org",
+    "packages.confluent.io",
     "registry.npmjs.org",
     "pypi.org",
     "files.pythonhosted.org",

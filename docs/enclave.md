@@ -572,7 +572,7 @@ the selected agent.
 |---|---|---|
 | Codex | `~/.codex/plugins/cache/`, `.tmp/marketplaces/` and local marketplace sources from `config.toml`; respects `CODEX_HOME` | Native cache/marketplace paths; local marketplace paths are adjusted. Activation remains in configuration imported by Enclave |
 | Copilot | `~/.copilot/config.json`: `installedPlugins` and referenced files under `installed-plugins/` | Plugin copies and registration with container paths; login fields are preserved |
-| Claude | `~/.claude/plugins/installed_plugins.json` (version 2) and referenced plugin directories; respects `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PLUGIN_CACHE_DIR` | Native installation registry with container paths. Project/local installations are imported only for the project being started and mapped to the working copy |
+| Claude | `~/.claude/hooks/`, `plugins/installed_plugins.json` (version 2) and referenced plugin directories; respects `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PLUGIN_CACHE_DIR` | User hook scripts and native installation registry with container paths. Project/local installations are imported only for the project being started and mapped to the working copy |
 | OpenCode V2 | `~/.config/opencode/`: plugins, skills, agents, commands, tools, themes, `AGENTS.md`, JSON/JSONC settings and dependency manifests; respects `XDG_CONFIG_HOME`, `OPENCODE_CONFIG_DIR` and `OPENCODE_CONFIG` | Global extension files, settings (including MCPs) and adjusted plugin paths; npm/Git package references, options and disabled entries are preserved. OpenCode resolves packages inside the container |
 
 Skills, hooks and MCP declarations within a plugin are copied with its files.
@@ -582,6 +582,13 @@ settings are not imported. Login/session files outside plugin directories are
 not imported. Symlinks within an imported directory are made portable; links
 pointing outside produce an error instead of an incomplete import. Git metadata
 is not copied.
+
+Claude's user hooks are copied to `~/.claude/hooks/` so commands such as
+`python3 "$HOME/.claude/hooks/sonar-commit-gate.py"` keep working. The hook
+configuration and gates remain enabled. Referenced helpers must be included in
+that directory or supplied separately inside the sandbox; arbitrary absolute
+host paths and host-installed programs are not made portable. Deleted host hook
+files are removed on the next import; container-only hook files remain.
 
 Additional OpenCode behavior: `plugins` is the V2 schema; V1 `plugin` is rejected.
 Local references may be absolute/relative directory paths or `file://` URLs. The
