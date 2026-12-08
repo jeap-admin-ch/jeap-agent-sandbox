@@ -69,6 +69,7 @@ class DevelopmentBuildTrust(unittest.TestCase):
                         self.assertIn('id=jeap-build-ca,src=' + str(ca), args)
                         body = Path(args[args.index('-f') + 1]).read_text()
                         self.assertEqual(body.count('--mount=type=secret,id=jeap-build-ca'), 1)
+                        self.assertIn('--mount=type=secret,id=jeap-build-ca,mode=0444 ', body)
                         self.assertIn(mounts, body)
                         for variable in ('SSL_CERT_FILE', 'CURL_CA_BUNDLE', 'NODE_EXTRA_CA_CERTS'):
                             self.assertIn(variable + '=/run/secrets/jeap-build-ca', body)

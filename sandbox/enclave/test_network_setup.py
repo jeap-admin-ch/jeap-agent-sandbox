@@ -251,7 +251,7 @@ class AgentBuildTrust(unittest.TestCase):
             with self.subTest(mounts=mounts), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 dockerfile = root / 'Dockerfile'
-                original = ('FROM debian:trixie-slim\nRUN ' + mounts + '\\\n'
+                original = ('FROM debian:trixie-slim\nUSER agent\nRUN ' + mounts + '\\\n'
                             '    echo "Agent update stamp: unknown" && \\\n'
                             '    enclave-install-tool claude "${AGENT_TOOLS}"\n'
                             'RUN echo unrelated\n')
@@ -261,7 +261,8 @@ class AgentBuildTrust(unittest.TestCase):
                 def inspect(command):
                     self.assertIn('id=jeap-build-ca,src=' + str(ca), command)
                     generated = Path(command[command.index('-f') + 1]).read_text()
-                    self.assertIn('RUN --mount=type=secret,id=jeap-build-ca ' + mounts, generated)
+                    self.assertIn('USER agent\n', generated)
+                    self.assertIn('RUN --mount=type=secret,id=jeap-build-ca,mode=0444 ' + mounts, generated)
                     for name in ('SSL_CERT_FILE', 'CURL_CA_BUNDLE', 'NODE_EXTRA_CA_CERTS'):
                         self.assertIn(name + '=/run/secrets/jeap-build-ca', generated)
                     self.assertIn('enclave-install-tool claude "${AGENT_TOOLS}"', generated)

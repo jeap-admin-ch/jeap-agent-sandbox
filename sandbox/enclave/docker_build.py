@@ -197,7 +197,9 @@ def patch_agent_build_trust(source):
             return instruction
         cache_mount = ('--mount=type=cache,id=jeap-tool-downloads,target=/var/cache/jeap-tools,sharing=locked '
                        if feature_install and "FEATURES='dev-tools'" in run[2] else '')
-        return ('RUN --mount=type=secret,id=jeap-build-ca ' + run[1] + cache_mount +
+        # CA certificates are public trust material. Agent and user-phase feature
+        # installs need read access too; secret mounts default to root-only 0400.
+        return ('RUN --mount=type=secret,id=jeap-build-ca,mode=0444 ' + run[1] + cache_mount +
                 'export SSL_CERT_FILE=/run/secrets/jeap-build-ca '
                 'CURL_CA_BUNDLE=/run/secrets/jeap-build-ca '
                 'NODE_EXTRA_CA_CERTS=/run/secrets/jeap-build-ca && ' + run[2])

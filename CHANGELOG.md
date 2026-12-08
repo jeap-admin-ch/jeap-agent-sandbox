@@ -11,6 +11,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Show start commands for Claude, Codex, Copilot and OpenCode equally, in
   alphabetical order, after installation so users can choose their preferred agent.
+- Make the temporary build CA bundle readable by non-root agent and feature
+  installers, fixing curl error 77 during Claude installation while preserving
+  TLS verification and keeping the bundle out of image layers.
 
 ## [0.2.2] - 2026-12-08
 
