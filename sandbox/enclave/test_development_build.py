@@ -50,3 +50,36 @@ class DevelopmentBuildTrust(unittest.TestCase):
                 self.assertEqual(docker_build.main(), 0)
             self.assertIn('--secret', captured[0])
             self.assertNotIn('--mount', source.read_text())
+
+    def test_external_feature_installs_receive_temporary_ca_trust(self):
+        for phase in ('root', 'user'):
+            for script in ('run-feature-installs.sh', 'install-feature-apt-packages.sh'):
+                with self.subTest(phase=phase, script=script), tempfile.TemporaryDirectory() as temp:
+                    source = Path(temp) / 'Dockerfile'
+                    mounts = '--mount=type=cache,id=enclave-apt-cache,target=/var/cache/apt,sharing=locked '
+                    original = ('FROM debian:trixie\nRUN ' + mounts + '\\\n'
+                                "    FEATURES='margun' \\\n"
+                                '    ENCLAVE_FEATURE_PHASE=' + phase + ' \\\n'
+                                '    /opt/enclave/build-scripts/' + script + '\n'
+                                'RUN echo unrelated\n')
+                    source.write_text(original)
+                    ca = Path(temp) / 'ca.pem'
+                    ca.write_text('test-ca')
+                    def execute(args):
+                        self.assertIn('id=jeap-build-ca,src=' + str(ca), args)
+                        body = Path(args[args.index('-f') + 1]).read_text()
+                        self.assertEqual(body.count('--mount=type=secret,id=jeap-build-ca'), 1)
+                        self.assertIn(mounts, body)
+                        for variable in ('SSL_CERT_FILE', 'CURL_CA_BUNDLE', 'NODE_EXTRA_CA_CERTS'):
+                            self.assertIn(variable + '=/run/secrets/jeap-build-ca', body)
+                        self.assertIn("FEATURES='margun'", body)
+                        self.assertIn('ENCLAVE_FEATURE_PHASE=' + phase, body)
+                        self.assertIn('/opt/enclave/build-scripts/' + script, body)
+                        self.assertIn('RUN echo unrelated\n', body)
+                        self.assertNotIn('COPY ', body)
+                        return 0
+                    with patch.dict('os.environ', {'JEAP_HOST_CA_BUNDLE': str(ca)}, clear=True), \
+                            patch('sys.argv', ['adapter', 'podman', 'build', '-f', str(source), temp]), \
+                            patch.object(docker_build.foreground, 'call', side_effect=execute):
+                        self.assertEqual(docker_build.main(), 0)
+                    self.assertEqual(source.read_text(), original)

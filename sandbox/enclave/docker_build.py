@@ -181,16 +181,23 @@ def patch_gateway(context):
 
 
 def patch_agent_build_trust(source):
-    """Add temporary CA trust to agent installs, preserving RUN cache mounts."""
+    """Add temporary CA trust to feature and agent installs, preserving cache mounts."""
     def patch(match):
         instruction = match.group()
         logical = instruction.replace('\\\n', ' ')
         run = re.fullmatch(r'RUN\s+((?:--mount=\S+\s+)*)(.*)', logical)
-        if not run or not run[2].startswith('echo "Agent update stamp:'):
+        if not run:
             return instruction
-        if 'enclave-install-tool ' not in run[2]:
+        feature_install = any(script in run[2] for script in (
+            '/opt/enclave/build-scripts/run-feature-installs.sh',
+            '/opt/enclave/build-scripts/install-feature-apt-packages.sh'))
+        agent_install = (run[2].startswith('echo "Agent update stamp:')
+                         and 'enclave-install-tool ' in run[2])
+        if not (feature_install or agent_install):
             return instruction
-        return ('RUN --mount=type=secret,id=jeap-build-ca ' + run[1] +
+        cache_mount = ('--mount=type=cache,id=jeap-tool-downloads,target=/var/cache/jeap-tools,sharing=locked '
+                       if feature_install and "FEATURES='dev-tools'" in run[2] else '')
+        return ('RUN --mount=type=secret,id=jeap-build-ca ' + run[1] + cache_mount +
                 'export SSL_CERT_FILE=/run/secrets/jeap-build-ca '
                 'CURL_CA_BUNDLE=/run/secrets/jeap-build-ca '
                 'NODE_EXTRA_CA_CERTS=/run/secrets/jeap-build-ca && ' + run[2])
@@ -261,15 +268,13 @@ def main():
     source = Path(args[index]).read_text()
     trusted_source = patch_agent_build_trust(source)
     markers = ("RUN apk upgrade --no-cache ca-certificates-bundle",
-               "RUN CGO_ENABLED=0 go build", "RUN FEATURES='dev-tools'")
+               "RUN CGO_ENABLED=0 go build")
     if trusted_source == source and not any(marker in source for marker in markers):
         return foreground.call([binary, *args])
     source = trusted_source
     bundle = host_ca_bundle()
     for marker in markers:
-        cache_mount = ("--mount=type=cache,id=jeap-tool-downloads,target=/var/cache/jeap-tools,sharing=locked "
-                       if marker == "RUN FEATURES='dev-tools'" else "")
-        replacement = ("RUN --mount=type=secret,id=jeap-build-ca " + cache_mount +
+        replacement = ("RUN --mount=type=secret,id=jeap-build-ca " +
                        "export SSL_CERT_FILE=/run/secrets/jeap-build-ca CURL_CA_BUNDLE=/run/secrets/jeap-build-ca && " + marker[4:])
         source = source.replace(marker, replacement)
     context = Path(args[-1])
