@@ -134,9 +134,40 @@ class PluginImport(unittest.TestCase):
             self.assertEqual((target / 'hooks/gate.py').read_text(), 'pass')
             self.asset(self.host / 'outside', 'not a hook')
             (source / 'hooks/escape').symlink_to(self.host / 'outside')
-            with self.assertRaisesRegex(ValueError, 'leaves imported tree'):
+            with self.assertRaisesRegex(ValueError, 'Claude hooks import failed .*leaves imported tree'):
                 import_plugins(self.root, self.host, 'claude', self.project)
             self.assertEqual((target / 'hooks/gate.py').read_text(), 'pass')
+
+    def test_claude_invalid_hook_entries_explain_remedy_and_preserve_previous_import(self):
+        source = self.host / '.claude/hooks'
+        self.asset(source / 'gate.py', 'original gate')
+        import_plugins(self.root, self.host, 'claude', self.project)
+        staged = self.root / 'tools/claude/jeap-plugins/payload/hooks'
+        self.asset(source / 'gate.py', 'changed gate')
+        for kind in ('external', 'dangling', 'fifo'):
+            with self.subTest(kind=kind):
+                invalid = source / 'invalid'
+                if kind == 'fifo':
+                    os.mkfifo(invalid)
+                else:
+                    target = self.host / 'outside'
+                    if kind == 'external':
+                        self.asset(target)
+                    elif target.exists():
+                        target.unlink()
+                    invalid.symlink_to(target)
+                try:
+                    with self.assertRaises(ValueError) as raised:
+                        import_plugins(self.root, self.host, 'claude', self.project)
+                    message = str(raised.exception)
+                    self.assertIn('Claude hooks import failed', message)
+                    self.assertIn(str(invalid), message)
+                    self.assertIn('Replace external or dangling symlinks with copies', message)
+                    self.assertIn('Remove unsupported entries', message)
+                    self.assertEqual((staged / 'gate.py').read_text(), 'original gate')
+                    self.assertFalse((staged / 'invalid').exists())
+                finally:
+                    invalid.unlink()
 
     def test_claude_mouse_default_preserves_explicit_environment(self):
         script = Path(__file__).parent / 'agent-support/feature-entrypoint.d/zz-agent-plugins.sh'

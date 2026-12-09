@@ -11,6 +11,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Import Claude's user hook scripts alongside its settings, preserving hook gates
   and refreshing previously imported files on subsequent starts.
+- Explain Claude hook import failures and remedies for external/dangling symlinks
+  and unsupported entries, which stop startup even without configured hooks;
+  document that all imported hook files are readable by the agent and must not
+  contain secrets.
 - Default Claude to terminal-native mouse selection, preserving explicit mouse
   settings.
 - Allow the Confluent Maven repository in DEFAULT so Kafka serializer dependencies

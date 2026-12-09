@@ -99,7 +99,16 @@ def prepare_claude(home, project, stage):
     # Native Enclave imports settings.json, including commands that reference
     # $HOME/.claude/hooks. Carry their scripts along without disabling hooks.
     if (source / 'hooks').is_dir():
-        copy_tree(source / 'hooks', payload / 'hooks')
+        try:
+            copy_tree(source / 'hooks', payload / 'hooks')
+        except ValueError as error:
+            raise ValueError(
+                f"Claude hooks import failed ({source / 'hooks'}): {error}. "
+                'Replace external or dangling symlinks with copies, or move their '
+                'targets into the hooks directory and update the links. '
+                'Remove unsupported entries; only files, directories and valid '
+                'internal symlinks can be imported.'
+            ) from error
     plugins = data.get('plugins', {})
     if not isinstance(plugins, dict) or not all(isinstance(records, list) for records in plugins.values()):
         raise ValueError(f'Unsupported Claude plugin registry layout: {installed}')

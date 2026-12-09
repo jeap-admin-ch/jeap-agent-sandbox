@@ -583,12 +583,21 @@ not imported. Symlinks within an imported directory are made portable; links
 pointing outside produce an error instead of an incomplete import. Git metadata
 is not copied.
 
-Claude's user hooks are copied to `~/.claude/hooks/` so commands such as
-`python3 "$HOME/.claude/hooks/sonar-commit-gate.py"` keep working. The hook
+Claude's user hooks are copied to `~/.claude/hooks/` on every start, even when
+`settings.json` references no hooks. All files below the host hooks directory
+(except `.git` and `__pycache__`) are copied and readable by the agent, including
+helper files, state and logs. Do not store secrets such as tokens or private
+webhook URLs there, including inside scripts, state or logs.
+The import keeps commands such as
+`python3 "$HOME/.claude/hooks/sonar-commit-gate.py"` working. The hook
 configuration and gates remain enabled. Referenced helpers must be included in
 that directory or supplied separately inside the sandbox; arbitrary absolute
 host paths and host-installed programs are not made portable. Deleted host hook
 files are removed on the next import; container-only hook files remain.
+External or dangling symlinks and unsupported entries stop startup with a
+`Claude hooks import failed` error. Replace such links with copies, or move
+their targets into the hooks directory and update the links; remove unsupported
+entries. This also applies to symlinks in a virtualenv stored under `hooks/`.
 
 Additional OpenCode behavior: `plugins` is the V2 schema; V1 `plugin` is rejected.
 Local references may be absolute/relative directory paths or `file://` URLs. The

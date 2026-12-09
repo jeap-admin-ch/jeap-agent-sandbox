@@ -384,6 +384,7 @@ also require `direct_hosts`. See the
 | TLS errors | Check the organization CA in the host trust store or `host_ca_bundle` and proxy availability |
 | Repeated login prompts | Exit normally; check `auth_scope`, `ephemeral`, `auth_name` and credential validity |
 | Plugin missing | Check the host installation, import paths, activation state and a fresh sandbox start; OpenCode requires V2 |
+| `Claude hooks import failed` on startup | All files under the Claude configuration's `hooks/` directory are imported, even without configured hooks. Replace external or dangling symlinks with copies, or move their targets into this directory and update the links (also check virtualenv links). Remove unsupported entries such as sockets or FIFOs. See [hook import details](enclave.md#agents-skills-plugins-and-mcps). |
 | OpenCode reports V1 configuration | `plugin` belongs to the V1 schema; V2 uses `plugins`. Other settings and plugins must also be compatible with V2 |
 | OpenCode package installation fails | Check the registry/Git host, proxy, version constraint and any required private registry authentication |
 | Host MCP command not found inside the container | Install the referenced program in the image; host file paths are not available automatically |
