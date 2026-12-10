@@ -110,6 +110,8 @@ def files(host_sentinel):
         list(Path('/tmp/jeap-nested-engine/runtime').iterdir())
     except PermissionError:
         pass
+    except FileNotFoundError as error:
+        raise AssertionError('Private engine runtime is missing: /tmp/jeap-nested-engine/runtime') from error
     else:
         raise AssertionError('Agent can access the private engine runtime')
     print('JEAP_FILE_BOUNDARIES_OK')

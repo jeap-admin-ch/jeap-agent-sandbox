@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Install and start actual agent CLIs in a CI container, without model accounts."""
+"""Local CLI diagnostics without model accounts.
+
+WARNING: Executes upstream installers, npm packages and agent CLIs directly on
+the host with your user permissions, without sandbox isolation. A temporary
+HOME does not protect host files. Use only on a disposable host.
+"""
 import argparse
 import json
 import os
@@ -30,7 +35,7 @@ def cli_env(home, helpers):
     for name in ('node', 'npm'):
         binary = shutil.which(name)
         if not binary:
-            raise ValueError(f'{name} is missing from the CI image')
+            raise ValueError(f'{name} is missing from the diagnostic host')
         env['ENCLAVE_AGENT_' + name.upper() + '_BIN'] = binary
     env['PATH'] = os.pathsep.join([str(home / '.local/bin'), str(helpers), env.get('PATH', '')])
     env['npm_config_prefix'] = str(home / '.local')
@@ -40,6 +45,8 @@ def cli_env(home, helpers):
 
 
 def exercise(agent, output, timeout):
+    print('WARNING: Running upstream installers and CLIs directly on the host, '
+          'without sandbox isolation. Use only on a disposable host.', file=sys.stderr, flush=True)
     output.mkdir(parents=True, exist_ok=True)
     suite = ET.Element('testsuite', name='agent-cli-install.' + agent)
     with tempfile.TemporaryDirectory(prefix='jeap-agent-cli-it-') as temporary:

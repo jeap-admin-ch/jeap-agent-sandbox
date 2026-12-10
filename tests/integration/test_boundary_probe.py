@@ -11,6 +11,19 @@ probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 
 
+class FileBoundaryTest(unittest.TestCase):
+    def test_missing_private_runtime_has_a_clear_assertion(self):
+        status = 'CapEff: 0\nCapBnd: 0\nNoNewPrivs: 1\nSeccomp: 2\n'
+        with patch.object(probe.os, 'getuid', return_value=1000), \
+                patch.object(Path, 'read_text', side_effect=[status, 'jeap-agent-engine']), \
+                patch.object(Path, 'exists', return_value=False), \
+                patch.object(Path, 'is_file', return_value=True), \
+                patch.object(Path, 'open', side_effect=PermissionError(errno.EACCES, 'denied')), \
+                patch.object(Path, 'iterdir', side_effect=FileNotFoundError()):
+            with self.assertRaisesRegex(AssertionError, 'Private engine runtime is missing'):
+                probe.files('/host-sentinel')
+
+
 class NetworkBoundaryTest(unittest.TestCase):
     def test_temporary_dns_failure_is_not_policy_denial(self):
         with patch.object(probe.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'ok', '')):

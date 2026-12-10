@@ -7,34 +7,20 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
 ### Added
 
-- Per-agent runtime checks for network allowlist enforcement, file and privilege
-  boundaries, and nested PostgreSQL with Testcontainers and JDBC.
-- Full sandbox integration on GitHub-hosted Ubuntu VMs with pinned Podman,
-  explicit host preparation and archived test reports for all four agents.
-- Account-free agent installation, CLI startup and snapshot-isolation tests,
-  with prerequisite diagnostics and JUnit reports.
+- Account-free sandbox integration tests for all four agents on GitHub-hosted
+  Ubuntu VMs, covering startup, isolation and Testcontainers, with archived reports.
 
 ### Changed
 
-- Cancel superseded pull-request and manual check runs per source branch;
-  manual runs do not cancel pull-request checks. Running `main` checks are not
-  cancelled; only the newest pending run is retained.
-- Skip dependent integration probes after an agent image build/start failure.
-- Run checks on pull requests and main-branch pushes without duplicate
-  feature-branch push runs.
+- Cancel superseded PR and manual checks; limit push-triggered checks to `main`.
 
 ### Fixed
 
-- Allow Docker Hub's S3 image-download host in DEFAULT so nested container
-  image pulls can follow redirects to that endpoint.
-- Check HTTPS policy rejection after transparent proxy interception instead
-  of treating a successful TCP connection on port 443 as an egress leak;
-  also check direct TCP blocking on port 853 over IPv4 and IPv6.
-- Terminate remaining child processes after integration-command timeouts,
-  including when the parent has already exited.
-- Attribute shared installation and cleanup results to the complete test suite.
+- Allow Docker Hub's S3 download redirects in DEFAULT for nested image pulls.
 
 ## [0.2.4] - 2026-12-08
 

@@ -11,7 +11,11 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
-from agent_integration import ROOT, isolated_env, remove_private_storage, redact, run
+from agent_integration import ROOT, cleanup_steps, isolated_env, remove_private_storage, redact, run
+
+
+PROBE_IMAGE = ('docker.io/library/alpine:3.22@sha256:'
+               '49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f')
 
 
 REMEDIES = {
@@ -48,7 +52,7 @@ def write_summary(suite, output):
     print(summary, flush=True)
 
 
-def exercise(output, timeout=120, probe_image='docker.io/library/alpine:3.22'):
+def exercise(output, timeout=120, probe_image=PROBE_IMAGE):
     output.mkdir(parents=True, exist_ok=True)
     base = Path(tempfile.mkdtemp(prefix='jeap-podman-probe-'))
     env = isolated_env(base)
@@ -68,7 +72,8 @@ def exercise(output, timeout=120, probe_image='docker.io/library/alpine:3.22'):
             if stderr:
                 if isinstance(stderr, bytes):
                     stderr = stderr.decode('utf-8', errors='replace')
-                (output / (name + '.log')).write_text(redact(stderr, env))
+                with (output / (name + '.log')).open('a') as handle:
+                    handle.write('\n' + redact(stderr, env))
             log_path = output / (name + '.log')
             if log_path.is_file():
                 print(redact(log_path.read_text(), env)[-8000:], flush=True)
@@ -126,8 +131,10 @@ def exercise(output, timeout=120, probe_image='docker.io/library/alpine:3.22'):
                       'skipped', message='Sandbox prerequisites failed; see summary.txt')
 
     def cleanup():
-        remove_private_storage(base, env)
-        shutil.rmtree(base)
+        cleanup_steps([
+            ('private storage', lambda: remove_private_storage(base, env)),
+            ('temporary directory ' + str(base), lambda: shutil.rmtree(base)),
+        ])
     case('cleanup', cleanup)
     failures = len(suite.findall('testcase/failure'))
     if failures and (output / 'namespace-context.log').is_file():
@@ -145,7 +152,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--timeout', type=int, default=120)
-    parser.add_argument('--probe-image', default='docker.io/library/alpine:3.22')
+    parser.add_argument('--probe-image', default=PROBE_IMAGE)
     args = parser.parse_args()
     if args.timeout < 1:
         parser.error('--timeout must be positive')

@@ -43,6 +43,7 @@ class ProbeTest(unittest.TestCase):
                                  side_effect=subprocess.CalledProcessError(1, 'podman') if cleanup_fails else None):
                 success = probe.exercise(Path(directory) / 'report')
             report = ET.parse(Path(directory) / 'report/junit.xml').getroot()
+            self.assertFalse(base.exists(), 'Cleanup must attempt temporary directory removal')
             self.summary = (Path(directory) / 'report/summary.txt').read_text()
         return success, report, commands
 
@@ -51,6 +52,23 @@ class ProbeTest(unittest.TestCase):
         self.assertTrue(success)
         self.assertEqual(report.get('failures'), '0')
         self.assertTrue(any(command[:2] == ['podman', 'run'] for command in commands))
+        image = next(command for command in commands if command[:2] == ['podman', 'run'])[-3]
+        self.assertRegex(image, r'^docker.io/library/alpine:3\.22@sha256:[0-9a-f]{64}$')
+
+    def test_case_stderr_preserves_existing_command_log(self):
+        def fail_info(command, cwd, env, timeout):
+            if command[:2] == ['podman', 'info']:
+                (output / 'podman-info.log').write_text('original command output')
+                raise subprocess.CalledProcessError(1, command, stderr=b'additional diagnostic')
+            return 0, 'ok'
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / 'reports'
+            with patch.object(probe, 'run', side_effect=fail_info), \
+                    patch.object(probe, 'remove_private_storage'):
+                self.assertFalse(probe.exercise(output))
+            self.assertEqual((output / 'podman-info.log').read_text(),
+                             'original command output\nadditional diagnostic')
 
     def test_namespace_failure_is_reported_and_inner_container_skipped(self):
         console = io.StringIO()

@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -18,6 +19,51 @@ spec.loader.exec_module(it)
 
 
 class HarnessTest(unittest.TestCase):
+    def test_redaction_preserves_proxy_bypass_hosts(self):
+        env = {'NO_PROXY': 'localhost', 'no_proxy': '127.0.0.1',
+               'HTTPS_PROXY': 'https://user:password@proxy.invalid'}
+        self.assertEqual(it.redact('localhost 127.0.0.1 https://user:password@proxy.invalid', env),
+                         'localhost 127.0.0.1 [proxy redacted]')
+
+    def test_cleanup_attempts_every_resource_and_collects_errors(self):
+        containers = [{'Id': name, 'Labels': {'enclave.project_dir': '/test/home/project'},
+                       'Networks': [name + '-net']} for name in ('one', 'two')]
+        result = subprocess.CompletedProcess([], 0, json.dumps(containers), '')
+        failure = subprocess.CalledProcessError(1, 'podman', stderr=b'removal failed')
+        with patch.object(it.shutil, 'which', return_value='/usr/bin/podman'), \
+                patch.object(it.subprocess, 'run', side_effect=[result, failure, None, failure, None]) as run:
+            with self.assertRaises(ValueError) as raised:
+                it.cleanup(Path('/test/home'), {})
+        self.assertEqual(len(run.call_args_list), 5)
+        self.assertIn('container one', str(raised.exception))
+        self.assertIn('network one-net', str(raised.exception))
+        self.assertIn('removal failed', raised.exception.stderr)
+
+    def test_failed_cleanup_still_attempts_storage_and_directory_removal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base, output = Path(temp) / 'run', Path(temp) / 'report'
+            base.mkdir()
+            with patch.object(it.tempfile, 'mkdtemp', return_value=str(base)), \
+                    patch.object(it, 'run', return_value=(1, 'host unavailable')), \
+                    patch.object(it, 'cleanup', side_effect=ValueError('container failure')), \
+                    patch.object(it, 'remove_private_storage', side_effect=ValueError('storage failure')) as storage:
+                self.assertFalse(it.exercise('claude', output, 1))
+            storage.assert_called_once()
+            self.assertFalse(base.exists())
+            failure = ET.parse(output / 'junit.xml').find("testcase[@name='cleanup']/failure")
+            self.assertIn('container failure', failure.text)
+            self.assertIn('storage failure', failure.text)
+
+    def test_case_stderr_preserves_existing_command_log(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            (output / 'install.log').write_text('original command output')
+            failure = subprocess.CalledProcessError(1, 'installer', stderr=b'additional diagnostic')
+            with patch.object(it, 'run', side_effect=failure), patch.object(it, 'cleanup'):
+                self.assertFalse(it.exercise('claude', output, 1))
+            self.assertEqual((output / 'install.log').read_text(),
+                             'original command output\nadditional diagnostic')
+
     def test_environment_does_not_inherit_credentials_or_personal_configuration(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {'OPENAI_API_KEY': 'secret', 'ANTHROPIC_API_KEY': 'secret',
                                     'COPILOT_GITHUB_TOKEN': 'secret', 'CODEX_HOME': '/personal',
@@ -191,6 +237,14 @@ time.sleep(60)
             self.assertEqual(set(it.AGENTS), set(native.AGENTS))
         finally:
             sys.path.pop(0)
+
+    def test_workflow_dispatch_covers_exactly_the_supported_agents(self):
+        workflow = (ROOT / '.github/workflows/checks.yml').read_text()
+        dispatch = workflow.split('  workflow_dispatch:\n', 1)[1].split('  workflow_call:', 1)[0]
+        options = re.search(r'^        options: \[([^\]]+)\]$', dispatch, re.MULTILINE)
+        self.assertIsNotNone(options, 'Update this check if the dispatch options format changes')
+        agents = [option.strip() for option in options.group(1).split(',')]
+        self.assertCountEqual(agents, ['all', *it.AGENTS])
 
     def test_all_agents_share_one_install_and_continue_after_agent_failure(self):
         commands = []

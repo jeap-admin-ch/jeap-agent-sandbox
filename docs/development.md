@@ -616,10 +616,9 @@ not acquire VM-tool discovery or language installation again. See
 ## Full sandbox integration on GitHub Actions
 
 The `sandbox` job in `.github/workflows/checks.yml` runs on a fresh
-`ubuntu-24.04` x86-64 VM, directly as the runner user. It runs on the same push,
-pull-request and manual triggers as the existing checks and is also required
-by the release workflow. Checks run on pull requests, pushes to `main` and
-manual dispatch; feature-branch pushes do not start duplicate checks.
+`ubuntu-24.04` x86-64 VM, directly as the runner user. Checks run on pull
+requests, pushes to `main` and manual dispatch; the release workflow also
+requires this job.
 
 Development takes place directly in
 [jeap-admin-ch/jeap-agent-sandbox](https://github.com/jeap-admin-ch/jeap-agent-sandbox).
@@ -632,6 +631,16 @@ IDs and load the normal sandbox AppArmor profile. Two additional host AppArmor
 profiles permit user-namespace creation by the pinned Podman executable and
 `unshare` on Ubuntu 24.04. The global user-namespace restriction and the inner
 sandbox policy remain enabled. No outer job container is used.
+
+This validates a CI-specific host setup, not the normal installation on a fresh
+Ubuntu 24.04 user host. CI places the raw Podman binary under `/opt/jeap-ci-podman`
+instead of using the managed toolchain wrapper, installs the sandbox with
+`--skip-host-setup`, and loads two additional `unconfined` host profiles with
+`userns` permission. The normal `setup_host.py` does not install those host-tool
+profiles. With `apparmor_restrict_unprivileged_userns` enabled, namespace creation
+on a user host can therefore still fail. Coverage of the normal installation
+and a reviewed solution for that host restriction remain outstanding; the CI
+profiles are not instructions for preparing a user host.
 
 The prerequisite probe must pass before `agent_integration.py --agent all`
 installs the sandbox once with the `java-25` development profile and runs six
@@ -675,7 +684,8 @@ For local validation, run the harness unit tests with:
 python3 -m unittest discover -s tests/integration -v
 ```
 
-On a prepared Linux host, run the same full suite with:
+On a disposable Linux host with working rootless Podman and user namespaces
+(see the Ubuntu 24.04 coverage limitation above), run the same full suite with:
 
 ```sh
 python3 scripts/podman_container_probe.py --output target/agent-integration/probe
@@ -686,3 +696,7 @@ The local diagnostic tool `scripts/agent_cli_integration.py --agent claude --out
 checks fresh CLI installation and startup without inner containers. It is not
 run as a CI integration job and does not validate sandbox isolation. Its harness
 unit tests run in CI; actual CLI startup is covered by the full sandbox job.
+
+**Warning:** The local CLI diagnostic runs upstream installers, npm packages and
+agent executables directly on the host with your user permissions. Its temporary
+HOME does not isolate host files or processes. Run it only on a disposable host.

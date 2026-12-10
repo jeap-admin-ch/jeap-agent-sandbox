@@ -38,7 +38,7 @@ def isolated_env(home):
 
 def redact(text, env):
     for name, value in env.items():
-        if 'proxy' in name.lower() and value:
+        if name.lower() in ('http_proxy', 'https_proxy', 'all_proxy') and value:
             text = text.replace(value, '[proxy redacted]')
     # XML 1.0 cannot contain terminal control characters.
     return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', text)
@@ -76,6 +76,25 @@ def run(command, cwd, env, timeout):
             return code, redact(output.read().decode('utf-8', errors='replace'), env)
 
 
+def cleanup_steps(steps):
+    """Attempt every cleanup step and report all failures, including diagnostics."""
+    errors, diagnostics = [], []
+    for name, action in steps:
+        try:
+            action()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            errors.append(f'{name}: {error}')
+            stderr = getattr(error, 'stderr', None)
+            if stderr:
+                if isinstance(stderr, bytes):
+                    stderr = stderr.decode('utf-8', errors='replace')
+                diagnostics.append(f'{name}: {stderr}')
+    if errors:
+        error = ValueError('; '.join(errors))
+        error.stderr = '\n'.join(diagnostics)
+        raise error
+
+
 def cleanup(home, env):
     """Remove only containers/networks whose recorded workspace is in this test home."""
     managed = home / '.local/lib/jeap-agent-sandbox/container-tools/bin/podman'
@@ -84,19 +103,22 @@ def cleanup(home, env):
         return
     result = subprocess.run([podman, 'ps', '-a', '--format=json'], env=env,
                             capture_output=True, text=True, timeout=30, check=True)
-    networks = set()
+    networks, steps = set(), []
     for container in json.loads(result.stdout):
         labels = container.get('Labels') or {}
         paths = [labels.get(key, '') for key in ('enclave.project_dir', 'enclave.gateway.project_dir')]
         if not any(path and Path(path).is_relative_to(home) for path in paths):
             continue
         networks.update(container.get('Networks') or [])
-        subprocess.run([podman, 'rm', '-f', container['Id']], env=env,
-                       capture_output=True, timeout=60, check=True)
-    for network in networks:
+        steps.append(('container ' + container['Id'], lambda container_id=container['Id']:
+                      subprocess.run([podman, 'rm', '-f', container_id], env=env,
+                                     capture_output=True, timeout=60, check=True)))
+    for network in sorted(networks):
         # Network removal refuses in-use networks; never force or prune shared resources.
-        subprocess.run([podman, 'network', 'rm', network], env=env,
-                       capture_output=True, timeout=30, check=True)
+        steps.append(('network ' + network, lambda network=network:
+                      subprocess.run([podman, 'network', 'rm', network], env=env,
+                                     capture_output=True, timeout=30, check=True)))
+    cleanup_steps(steps)
 
 
 def remove_private_storage(home, env):
@@ -157,7 +179,8 @@ def exercise(agent, output, timeout, runtime=None):
             if stderr:
                 if isinstance(stderr, bytes):
                     stderr = stderr.decode('utf-8', errors='replace')
-                (output / (name + '.log')).write_text(redact(stderr, env))
+                with (output / (name + '.log')).open('a') as handle:
+                    handle.write('\n' + redact(stderr, env))
                 print(redact(stderr, env)[-8000:], flush=True)
             return False
         finally:
@@ -271,9 +294,11 @@ def exercise(agent, output, timeout, runtime=None):
                                   'skipped', message='Installation failed')
     finally:
         def cleanup_run():
-            cleanup(home, env)
-            remove_private_storage(home, env)
-            shutil.rmtree(base)
+            cleanup_steps([
+                ('containers and networks', lambda: cleanup(home, env)),
+                ('private storage', lambda: remove_private_storage(home, env)),
+                ('temporary directory ' + str(base), lambda: shutil.rmtree(base)),
+            ])
         case('cleanup', cleanup_run)
     suite.set('tests', str(len(suite)))
     suite.set('failures', str(len(suite.findall('testcase/failure'))))
