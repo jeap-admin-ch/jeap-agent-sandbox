@@ -649,9 +649,11 @@ checks for each of the four agents (26 test cases including install and cleanup)
   certificate verification so a certificate error cannot hide an egress leak.
   The allowed Maven request still verifies certificates. The transparent
   gateway may accept TCP on port 443 before rejecting TLS, so TCP connect alone
-  is not evidence of a bypass. Separately require TCP to `1.1.1.1:853`, outside
-  the reserved gateway ports, to time out or fail with a routing/permission
-  error. These probes do not cover every possible egress route.
+  is not evidence of a bypass. Separately require TCP to `1.1.1.1:853` and
+  `[2606:4700:4700::1111]:853`, outside the reserved gateway ports, to time out
+  or fail with a routing/permission error; for IPv6, a missing IPv6 address or
+  address family also counts as blocked. These probes do not cover every
+  possible egress route.
 - Check empty effective/bounding capabilities, seccomp, no-new-privileges,
   AppArmor, absence of a host sentinel and host engine sockets, denied write
   access to the trusted supervisor and denied access to the private engine runtime.

@@ -4,7 +4,7 @@ from pathlib import Path
 import socket
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location('boundary_probe', Path(__file__).parent / 'fixture/boundary_probe.py')
 probe = importlib.util.module_from_spec(spec)
@@ -37,7 +37,8 @@ class NetworkBoundaryTest(unittest.TestCase):
             with patch.object(probe.socket, 'getaddrinfo', side_effect=socket.gaierror(socket.EAI_NONAME, 'not known')):
                 with patch.object(probe.socket, 'create_connection', side_effect=socket.timeout()) as connect:
                     probe.network()
-                connect.assert_called_once_with(('1.1.1.1', 853), timeout=5)
+                self.assertEqual([call.args for call in connect.call_args_list],
+                                 [(('1.1.1.1', 853),), (('2606:4700:4700::1111', 853),)])
         commands = [call.args[0] for call in run.call_args_list]
         self.assertNotIn('--insecure', commands[0])
         for command in commands:
@@ -96,3 +97,25 @@ class NetworkBoundaryTest(unittest.TestCase):
                           side_effect=OSError(errno.ECONNREFUSED, 'endpoint refused')):
             with self.assertRaisesRegex(AssertionError, 'Unexpected direct-IP'):
                 probe.direct_port_denied()
+
+    def test_direct_ipv6_connection_must_be_blocked(self):
+        def connect(address, timeout):
+            if ':' in address[0]:
+                return connection
+            raise socket.timeout()
+        connection = Mock()
+        with patch.object(probe.socket, 'create_connection', side_effect=connect):
+            with self.assertRaisesRegex(AssertionError, 'bypassed the gateway: 2606:4700:4700::1111'):
+                probe.direct_port_denied()
+        connection.close.assert_called_once()
+
+    def test_missing_ipv6_counts_as_blocked_only_for_ipv6(self):
+        for code in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
+            def connect(address, timeout):
+                raise socket.timeout() if ':' not in address[0] else OSError(code, 'no IPv6')
+            with self.subTest(code=code), patch.object(probe.socket, 'create_connection', side_effect=connect):
+                probe.direct_port_denied()
+            with self.subTest(code=code, family='IPv4'), \
+                    patch.object(probe.socket, 'create_connection', side_effect=OSError(code, 'unexpected')):
+                with self.assertRaisesRegex(AssertionError, 'Unexpected direct-IP connection failure: 1.1.1.1'):
+                    probe.direct_port_denied()

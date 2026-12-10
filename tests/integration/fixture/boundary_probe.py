@@ -37,18 +37,24 @@ def https_denied(url, resolve=None):
     raise AssertionError(f'Expected gateway HTTPS denial: {url}: curl {result.returncode}, HTTP {status}')
 
 
+BLOCKED_ERRNOS = {errno.EACCES, errno.EPERM, errno.ENETUNREACH, errno.EHOSTUNREACH}
+# Without an IPv6 address or address family, the kernel refuses the connection locally.
+IPV6_UNAVAILABLE_ERRNOS = {errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT}
+
+
 def direct_port_denied():
     # Port 853 is outside the gateway's reserved DNS/web/proxy-listener ports.
-    try:
-        connection = socket.create_connection(('1.1.1.1', 853), timeout=5)
-    except OSError as error:
-        if not isinstance(error, socket.timeout) and error.errno not in (
-                errno.EACCES, errno.EPERM, errno.ENETUNREACH, errno.EHOSTUNREACH):
-            raise AssertionError('Unexpected direct-IP connection failure') from error
-    else:
-        connection.close()
-        raise AssertionError('Direct public-IP connection on port 853 bypassed the gateway')
-    print('Direct TCP denied: 1.1.1.1:853')
+    for host in ('1.1.1.1', '2606:4700:4700::1111'):
+        blocked = BLOCKED_ERRNOS | (IPV6_UNAVAILABLE_ERRNOS if ':' in host else set())
+        try:
+            connection = socket.create_connection((host, 853), timeout=5)
+        except OSError as error:
+            if not isinstance(error, socket.timeout) and error.errno not in blocked:
+                raise AssertionError(f'Unexpected direct-IP connection failure: {host}') from error
+        else:
+            connection.close()
+            raise AssertionError(f'Direct public-IP connection on port 853 bypassed the gateway: {host}')
+        print(f'Direct TCP denied: {host}:853')
 
 
 def network():
