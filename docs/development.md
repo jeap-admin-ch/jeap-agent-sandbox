@@ -637,9 +637,9 @@ checks for each of the four agents (26 test cases including install and cleanup)
 
 - Rebuild the agent image and run `--version`, then run `--help`.
 - Verify snapshot isolation, non-root execution and patch export.
-- Reach allowed Maven Central over HTTPS and require DNS name denial (not a temporary resolver failure) for
-  the gateway for non-allowlisted `example.com`. Timeouts and DNS failures do not
-  count as policy enforcement.
+- Reach allowed Maven Central over HTTPS and require DNS name denial for
+  non-allowlisted `example.com`. Temporary resolver failures do not count as
+  policy enforcement. This checks DNS filtering, not every possible egress route.
 - Check empty effective/bounding capabilities, seccomp, no-new-privileges,
   AppArmor, absence of a host sentinel and host engine sockets, denied write
   access to the trusted supervisor and denied access to the private engine runtime.
@@ -649,7 +649,7 @@ checks for each of the four agents (26 test cases including install and cleanup)
 
 These checks need no subscription. They do not cover login/TUI flows, model
 requests, every network bypass, or all possible sandbox escapes.
- Tests use fresh temporary homes and private Podman storage, with no
+Tests use fresh temporary homes and private Podman storage, with no
 agent accounts, model calls or shared image cache. The job has a 120-minute
 limit. Setup logs, probe diagnostics and JUnit XML are uploaded even after a
 failure as `sandbox-integration-results`, retained for 14 days. The prerequisite

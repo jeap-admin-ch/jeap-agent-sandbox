@@ -159,6 +159,11 @@ def exercise(agent, output, timeout, runtime=None):
             return False
         finally:
             node.set('time', f'{time.monotonic() - start:.3f}')
+            # Preserve completed cases even if CI cancels a later long-running build.
+            suite.set('tests', str(len(suite)))
+            suite.set('failures', str(len(suite.findall('testcase/failure'))))
+            suite.set('skipped', str(len(suite.findall('testcase/skipped'))))
+            ET.ElementTree(suite).write(output / 'junit.xml', encoding='utf-8', xml_declaration=True)
 
     # Keep a separate storage root/runroot; never prune/reset the host's own store.
     temporary = tempfile.mkdtemp(prefix='jeap-agent-it-')
@@ -173,6 +178,7 @@ def exercise(agent, output, timeout, runtime=None):
         code, log = run([str(arg) for arg in args], project, env, timeout)
         (output / (name + '.log')).write_text(log)
         if code:
+            print(log[-8000:], flush=True)
             raise ValueError(f'{name}: exit {code}; see {name}.log')
         if required is not None and not re.search(required, log, re.IGNORECASE):
             raise ValueError(f'{name}: expected output missing; see {name}.log')

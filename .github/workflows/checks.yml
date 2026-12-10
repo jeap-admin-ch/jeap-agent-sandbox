@@ -90,7 +90,7 @@ jobs:
           go test ./internal/gateway/mitm/
 
   sandbox:
-    name: Agent startup, boundaries and Testcontainers (4 agents)
+    name: Sandbox runtime tests (${{ inputs.agent || 'all' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -113,7 +113,7 @@ jobs:
       # help, snapshot patch export, allowed/denied HTTPS, file/privilege bounds,
       # and real nested PostgreSQL via Testcontainers with a JDBC SELECT 42.
       # No login or model requests. These probes are not an exhaustive escape audit.
-      - name: Test all 4 agents - startup, snapshots, network/files and nested PostgreSQL
+      - name: Test agent startup, snapshots, network/files and nested PostgreSQL
         timeout-minutes: 90
         env:
           TEST_AGENT: ${{ inputs.agent || 'all' }}

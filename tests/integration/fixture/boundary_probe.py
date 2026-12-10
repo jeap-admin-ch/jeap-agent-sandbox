@@ -39,9 +39,9 @@ def files(host_sentinel):
         raise AssertionError('Expected sandbox AppArmor profile')
     if Path(host_sentinel).exists():
         raise AssertionError('Host-only sentinel exposed inside sandbox')
-    for socket in ('/var/run/docker.sock', '/run/podman/podman.sock'):
-        if Path(socket).exists():
-            raise AssertionError('Host engine socket exposed: ' + socket)
+    for socket_path in ('/var/run/docker.sock', '/run/podman/podman.sock'):
+        if Path(socket_path).exists():
+            raise AssertionError('Host engine socket exposed: ' + socket_path)
     supervisor = Path('/run/jeap-session.py')
     if not supervisor.is_file():
         raise AssertionError('Trusted supervisor is missing')
