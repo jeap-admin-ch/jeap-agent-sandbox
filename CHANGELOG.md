@@ -24,6 +24,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Allow Docker Hub's S3 image-download host in DEFAULT so nested container
+  image pulls can follow redirects to that endpoint.
 - Check HTTPS policy rejection after transparent proxy interception instead
   of treating a successful TCP connection on port 443 as an egress leak;
   also check direct TCP blocking on port 853.
