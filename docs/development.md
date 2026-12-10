@@ -618,10 +618,14 @@ not acquire VM-tool discovery or language installation again. See
 The `sandbox` job in `.github/workflows/checks.yml` runs on a fresh
 `ubuntu-24.04` x86-64 VM, directly as the runner user. It runs on the same push,
 pull-request and manual triggers as the existing checks and is also required
-by the release workflow. Development takes place directly in
-[jeap-admin-ch/jeap-agent-sandbox](https://github.com/jeap-admin-ch/jeap-agent-sandbox).
-Pushes to `main` and `feature/**` start the checks without a mirror step.
-Open development pull requests against `main`.
+by the release workflow. Checks run on pull requests, pushes to `main` and
+manual dispatch; feature-branch pushes do not start duplicate checks.
+
+Direct development in
+[jeap-admin-ch/jeap-agent-sandbox](https://github.com/jeap-admin-ch/jeap-agent-sandbox)
+is being prepared. Before merging GitHub pull requests, disable the existing
+inbound mirror and ensure that no previously started mirror run can overwrite
+`main`. Until that cutover is complete, GitHub remains a published copy.
 
 `scripts/setup_gha_host.sh` prepares only GitHub-hosted runners. It installs
 system prerequisites and the checksum-pinned Podman toolchain from
@@ -639,7 +643,9 @@ checks for each of the four agents (26 test cases including install and cleanup)
 - Verify snapshot isolation, non-root execution and patch export.
 - Reach allowed Maven Central over HTTPS and require DNS name denial for
   non-allowlisted `example.com`. Temporary resolver failures do not count as
-  policy enforcement. This checks DNS filtering, not every possible egress route.
+  policy enforcement. Also require a direct TCP connection to `1.1.1.1:443`
+  to time out or fail with a routing/permission error. This bypasses DNS and
+  proxy variables but does not cover every possible egress route.
 - Check empty effective/bounding capabilities, seccomp, no-new-privileges,
   AppArmor, absence of a host sentinel and host engine sockets, denied write
   access to the trusted supervisor and denied access to the private engine runtime.
@@ -668,5 +674,7 @@ python3 scripts/podman_container_probe.py --output target/agent-integration/prob
 python3 scripts/agent_integration.py --agent all --output target/agent-integration/sandbox
 ```
 
-The optional `scripts/agent_cli_integration.py --agent claude --output target/agent-integration/cli/claude` checks fresh CLI installation and startup
-without inner containers. It does not validate sandbox isolation.
+The local diagnostic tool `scripts/agent_cli_integration.py --agent claude --output target/agent-integration/cli/claude`
+checks fresh CLI installation and startup without inner containers. It is not
+run as a CI integration job and does not validate sandbox isolation. Its harness
+unit tests run in CI; actual CLI startup is covered by the full sandbox job.

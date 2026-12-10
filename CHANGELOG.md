@@ -11,7 +11,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Per-agent runtime checks for network allowlist enforcement, file and privilege
   boundaries, and nested PostgreSQL with Testcontainers and JDBC.
-
 - Full sandbox integration on GitHub-hosted Ubuntu VMs with pinned Podman,
   explicit host preparation and archived test reports for all four agents.
 - Account-free agent installation, CLI startup and snapshot-isolation tests,
@@ -19,11 +18,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Download the pinned Maven distribution from the Apache archive and skip
-  dependent integration probes after an agent image build/start failure.
+- Skip dependent integration probes after an agent image build/start failure.
+- Run checks on pull requests and main-branch pushes without duplicate
+  feature-branch push runs.
 
-- Develop directly on GitHub and run checks on feature-branch pushes; remove
-  the Jenkins pipeline.
+### Fixed
+
+- Terminate remaining child processes after integration-command timeouts,
+  including when the parent has already exited.
+- Attribute shared installation and cleanup results to the complete test suite.
 
 ## [0.2.4] - 2026-12-08
 

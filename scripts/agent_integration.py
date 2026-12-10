@@ -58,17 +58,19 @@ def run(command, cwd, env, timeout):
                 try:
                     process.wait(timeout=30)
                 except subprocess.TimeoutExpired:
-                    # foreground.py creates another process group. Kill remaining
-                    # members of this command's session, not just its first PID.
-                    for entry in Path('/proc').iterdir():
-                        if entry.name.isdigit():
-                            try:
-                                pid = int(entry.name)
-                                if os.getsid(pid) == process.pid:
-                                    os.kill(pid, signal.SIGKILL)
-                            except (ProcessLookupError, PermissionError):
-                                pass
-                    process.wait()
+                    pass
+                # The parent may exit on SIGINT while children keep running.
+                # foreground.py also creates another process group, so clean
+                # the entire command session after either outcome above.
+                for entry in Path('/proc').iterdir():
+                    if entry.name.isdigit():
+                        try:
+                            pid = int(entry.name)
+                            if os.getsid(pid) == process.pid:
+                                os.kill(pid, signal.SIGKILL)
+                        except (ProcessLookupError, PermissionError):
+                            pass
+                process.wait()
                 code = 124
             output.seek(0)
             return code, redact(output.read().decode('utf-8', errors='replace'), env)
@@ -137,19 +139,20 @@ def exercise(agent, output, timeout, runtime=None):
     output.mkdir(parents=True, exist_ok=True)
     failed = False
 
-    def case(name, action):
+    def case(name, action, owner=None):
         nonlocal failed
+        owner = owner or agent
         start = time.monotonic()
-        print(f'{agent}: {name}: START', flush=True)
-        node = ET.SubElement(suite, 'testcase', classname=agent, name=name)
+        print(f'{owner}: {name}: START', flush=True)
+        node = ET.SubElement(suite, 'testcase', classname=owner, name=name)
         try:
             action()
-            print(f'{agent}: {name}: PASS', flush=True)
+            print(f'{owner}: {name}: PASS', flush=True)
             return True
         except (OSError, ValueError, AssertionError, subprocess.SubprocessError) as error:
             failed = True
             ET.SubElement(node, 'failure', message=str(error)).text = str(error)
-            print(f'{agent}: {name}: FAIL: {error}', flush=True)
+            print(f'{owner}: {name}: FAIL: {error}', flush=True)
             stderr = getattr(error, 'stderr', None)
             if stderr:
                 if isinstance(stderr, bytes):
@@ -211,7 +214,7 @@ def exercise(agent, output, timeout, runtime=None):
 
     def launch(name, args, required):
         # A new snapshot and ephemeral config/auth store on every invocation.
-        command(name, [launcher, agent, '--no-banner', '--ephemeral', *args], required)
+        command(name, [launcher, current_agent, '--no-banner', '--ephemeral', *args], required)
         if (project / 'README.txt').read_bytes() != (ROOT / 'tests/integration/fixture/README.txt').read_bytes():
             raise ValueError('Host fixture was modified')
         if (project / 'host-only.txt').read_text() != 'uncommitted host data\n':
@@ -220,11 +223,14 @@ def exercise(agent, output, timeout, runtime=None):
     installed = case('install', install)
     try:
         for current_agent in agents:
-            agent = current_agent
             prefix = current_agent + '.' if len(agents) > 1 else ''
+
+            def agent_case(name, action):
+                return case(prefix + name, action, owner=current_agent)
+
             if installed:
                 # Each agent builds its real image using the one shared sandbox installation.
-                started = case(prefix + 'version', lambda: launch(prefix + 'version',
+                started = agent_case('version', lambda: launch(prefix + 'version',
                                ['--rebuild', 'shell', '--', '-c', 'python3 cli_probe.py "$1" "$2"',
                                 'probe', current_agent, '--version'], r'(?m)^JEAP_AGENT_VERSION_OK\r?$'))
                 if not started:
@@ -232,7 +238,7 @@ def exercise(agent, output, timeout, runtime=None):
                         ET.SubElement(ET.SubElement(suite, 'testcase', classname=current_agent, name=prefix + name),
                                       'skipped', message='Agent image build/start failed; see version.log')
                     continue
-                case(prefix + 'help', lambda: launch(prefix + 'help',
+                agent_case('help', lambda: launch(prefix + 'help',
                      ['shell', '--', '-c', 'python3 cli_probe.py "$1" "$2"',
                       'probe', current_agent, '--help'], r'(?m)^JEAP_AGENT_HELP_OK\r?$'))
                 probe = ('set -eu; test -f README.txt; test ! -e host-only.txt; '
@@ -250,13 +256,13 @@ def exercise(agent, output, timeout, runtime=None):
                                 if before.get(patch) != patch.stat().st_mtime_ns]
                     if not any('sandbox-only.txt' in patch.read_text() for patch in sessions):
                         raise ValueError('Snapshot changes were not exported as a patch')
-                case(prefix + 'isolation', isolation)
-                case(prefix + 'network', lambda: launch(prefix + 'network',
+                agent_case('isolation', isolation)
+                agent_case('network', lambda: launch(prefix + 'network',
                      ['shell', '--', '-c', 'python3 boundary_probe.py network'], 'JEAP_NETWORK_BOUNDARIES_OK'))
-                case(prefix + 'files', lambda: launch(prefix + 'files',
+                agent_case('files', lambda: launch(prefix + 'files',
                      ['shell', '--', '-c', 'python3 boundary_probe.py files "$1"',
                       'probe', str(home / 'host-sentinel.txt')], 'JEAP_FILE_BOUNDARIES_OK'))
-                case(prefix + 'testcontainers', lambda: launch(prefix + 'testcontainers',
+                agent_case('testcontainers', lambda: launch(prefix + 'testcontainers',
                      ['shell', '--', '-c', 'set -eu; jeap-testcontainers smoke; echo JEAP_TESTCONTAINERS_OK'],
                      'JEAP_TESTCONTAINERS_OK'))
             else:

@@ -23,6 +23,17 @@ def network():
             raise AssertionError('Expected DNS name denial, not a temporary DNS failure') from error
     else:
         raise AssertionError('Non-allowlisted hostname was resolved')
+    # Bypass DNS and proxy environment variables: the agent must not have a
+    # direct route to a public HTTPS endpoint outside the gateway.
+    try:
+        connection = socket.create_connection(('1.1.1.1', 443), timeout=5)
+    except OSError as error:
+        if not isinstance(error, socket.timeout) and error.errno not in (
+                errno.EACCES, errno.EPERM, errno.ENETUNREACH, errno.EHOSTUNREACH):
+            raise AssertionError('Unexpected direct-IP connection failure') from error
+    else:
+        connection.close()
+        raise AssertionError('Direct public-IP connection bypassed the gateway')
     print('JEAP_NETWORK_BOUNDARIES_OK')
 
 

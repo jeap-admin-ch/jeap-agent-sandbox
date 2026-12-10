@@ -2,9 +2,11 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
@@ -50,6 +52,41 @@ class HarnessTest(unittest.TestCase):
             self.assertEqual(report.attrib['failures'], '1')
             self.assertEqual(report.attrib['skipped'], '6')
             self.assertEqual((output / 'install.log').read_text(), 'installer failed')
+
+    def test_timeout_kills_child_in_another_group_after_parent_exits(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            child_pid = home / 'child.pid'
+            script = '''import os, subprocess, sys, time
+from pathlib import Path
+child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],
+                         preexec_fn=os.setpgrp)
+Path(sys.argv[1]).write_text(str(child.pid))
+time.sleep(60)
+'''
+            try:
+                code, _ = it.run([sys.executable, '-c', script, str(child_pid)],
+                                 home, it.isolated_env(home), 1)
+                self.assertEqual(code, 124)
+                pid = int(child_pid.read_text())
+                status = Path('/proc') / str(pid) / 'status'
+                deadline = time.monotonic() + 2
+                while status.exists():
+                    try:
+                        state = status.read_text()
+                    except FileNotFoundError:
+                        break
+                    if '\nState:\tZ' in state:
+                        break
+                    if time.monotonic() >= deadline:
+                        self.fail('Child survived timeout after its parent exited')
+                    time.sleep(0.01)
+            finally:
+                if child_pid.exists():
+                    try:
+                        os.kill(int(child_pid.read_text()), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
     def test_cleanup_never_removes_another_projects_containers(self):
         containers = [
@@ -204,3 +241,6 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(report.get('failures'), '1')
         self.assertEqual(report.get('tests'), '26')
         self.assertEqual(report.get('skipped'), '5')
+        for name in ('install', 'cleanup'):
+            self.assertEqual(report.find(f"testcase[@name='{name}']").get('classname'), 'all')
+        self.assertEqual(report.find("testcase[@name='codex.version']").get('classname'), 'codex')
