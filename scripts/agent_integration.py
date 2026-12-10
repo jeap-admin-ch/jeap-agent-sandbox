@@ -106,13 +106,28 @@ def remove_private_storage(home, env):
     if env.get('CONTAINERS_STORAGE_CONF') != str(storage) or storage.read_text() != expected:
         raise ValueError('Refusing cleanup without the isolated test storage configuration')
     containers = home / 'containers'
+    overlay = containers / 'storage/overlay'
+    if any(path.is_symlink() for path in (home, containers, overlay.parent, overlay)):
+        raise ValueError('Refusing cleanup of a symlinked storage directory')
     if containers.exists():
-        if containers.is_symlink():
-            raise ValueError('Refusing cleanup of a symlinked storage directory')
         podman = shutil.which('podman')
         if not podman:
             raise ValueError('Podman is required to clean up the private test storage')
-        subprocess.run([podman, 'unshare', 'rm', '-rf', '--', str(containers)],
+        # Overlay can bind-mount its own directory inside Podman's rootless
+        # mount namespace. Unmount it there before deleting subordinate-owned files.
+        unmount_overlay = '''
+if mountpoint -q -- "$1"; then
+    umount -- "$1" || exit $?
+else
+    status=$?
+    if [ "$status" -ne 32 ] && [ -e "$1" ]; then
+        exit "$status"
+    fi
+fi
+exec rm -rf --one-file-system -- "$2"
+'''
+        subprocess.run([podman, 'unshare', 'sh', '-c', unmount_overlay,
+                        'cleanup-private-storage', str(overlay), str(containers)],
                        env=env, capture_output=True, timeout=120, check=True)
 
 
@@ -134,6 +149,12 @@ def exercise(agent, output, timeout, runtime=None):
             failed = True
             ET.SubElement(node, 'failure', message=str(error)).text = str(error)
             print(f'{agent}: {name}: FAIL: {error}', flush=True)
+            stderr = getattr(error, 'stderr', None)
+            if stderr:
+                if isinstance(stderr, bytes):
+                    stderr = stderr.decode('utf-8', errors='replace')
+                (output / (name + '.log')).write_text(redact(stderr, env))
+                print(redact(stderr, env)[-8000:], flush=True)
             return False
         finally:
             node.set('time', f'{time.monotonic() - start:.3f}')

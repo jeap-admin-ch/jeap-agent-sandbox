@@ -112,8 +112,10 @@ class HarnessTest(unittest.TestCase):
             with patch.object(it.shutil, 'which', return_value='/usr/bin/podman'), \
                     patch.object(it.subprocess, 'run') as run:
                 it.remove_private_storage(home, env)
-                self.assertEqual(run.call_args.args[0],
-                                 ['/usr/bin/podman', 'unshare', 'rm', '-rf', '--', str(home / 'containers')])
+                args = run.call_args.args[0]
+                self.assertEqual(args[:4], ['/usr/bin/podman', 'unshare', 'sh', '-c'])
+                self.assertEqual(args[-2:],
+                                 [str(home / 'containers/storage/overlay'), str(home / 'containers')])
                 run.reset_mock()
                 (home / 'storage.conf').write_text('[storage]\ngraphroot="/shared"\n')
                 with self.assertRaisesRegex(ValueError, 'Refusing cleanup'):
@@ -124,7 +126,9 @@ class HarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
             env = it.isolated_env(home)
-            (home / 'containers').symlink_to('/tmp', target_is_directory=True)
+            graph = home / 'containers/storage'
+            graph.mkdir(parents=True)
+            (graph / 'overlay').symlink_to('/tmp', target_is_directory=True)
             with patch.object(it.subprocess, 'run') as run:
                 with self.assertRaisesRegex(ValueError, 'symlinked storage'):
                     it.remove_private_storage(home, env)
