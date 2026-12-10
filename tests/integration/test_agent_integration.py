@@ -149,6 +149,12 @@ class HarnessTest(unittest.TestCase):
             commands.append(command)
             home = Path(env['HOME'])
             if command[0] == str(ROOT / 'install'):
+                # The snapshot copies HEAD, so an untracked .env would not help.
+                identity = subprocess.check_output(
+                    ['git', 'show', 'HEAD:.env'], cwd=cwd, env=env, text=True)
+                self.assertEqual({line.split('=', 1)[0] for line in identity.splitlines()},
+                                 {'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL',
+                                  'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'})
                 launcher = home / '.local/bin/jeap-agent-sandbox'
                 launcher.parent.mkdir(parents=True)
                 launcher.touch()
