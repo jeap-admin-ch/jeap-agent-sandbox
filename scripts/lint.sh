@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-python3 -m pyflakes sandbox scripts research
+python3 -m pyflakes sandbox scripts research tests
 
 # Feature entrypoint fragments are sourced by a POSIX sh without a shebang.
 mapfile -t fragments < <(git ls-files 'sandbox/*/feature-entrypoint.d/*.sh')

@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Full sandbox integration on GitHub-hosted Ubuntu VMs with pinned Podman,
+  explicit host preparation and archived test reports for all four agents.
+- Account-free agent installation, CLI startup and snapshot-isolation tests,
+  with prerequisite diagnostics and JUnit reports.
+
+### Changed
+
+- Develop directly on GitHub and run checks on feature-branch pushes; remove
+  the Jenkins pipeline.
+
 ## [0.2.4] - 2026-12-08
 
 ### Fixed

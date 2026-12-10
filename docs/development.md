@@ -612,3 +612,45 @@ license notices, and run a real image build plus version/compile/venv and Java
 gateway-TLS checks. `development_setup.py` owns profile selection; external organization features must
 not acquire VM-tool discovery or language installation again. See
 [profile contract](#development-profiles) for the public contract.
+
+## Full sandbox integration on GitHub Actions
+
+The `sandbox` job in `.github/workflows/checks.yml` runs on a fresh
+`ubuntu-24.04` x86-64 VM, directly as the runner user. It runs on the same push,
+pull-request and manual triggers as the existing checks and is also required
+by the release workflow. Development takes place directly in
+[jeap-admin-ch/jeap-agent-sandbox](https://github.com/jeap-admin-ch/jeap-agent-sandbox).
+Pushes to `main` and `feature/**` start the checks without a mirror step.
+Open development pull requests against `main`.
+
+`scripts/setup_gha_host.sh` prepares only GitHub-hosted runners. It installs
+system prerequisites and the checksum-pinned Podman toolchain from
+`install_container_tools.py`, then uses `setup_host.py` to allocate subordinate
+IDs and load the normal sandbox AppArmor profile. Two additional host AppArmor
+profiles permit user-namespace creation by the pinned Podman executable and
+`unshare` on Ubuntu 24.04. The global user-namespace restriction and the inner
+sandbox policy remain enabled. No outer job container is used.
+
+The prerequisite probe must pass before `agent_integration.py --agent all`
+installs the sandbox once and checks all four agents' version, help and snapshot
+isolation. Tests use fresh temporary homes and private Podman storage, with no
+agent accounts, model calls or shared image cache. The job has a 120-minute
+limit. Setup logs, probe diagnostics and JUnit XML are uploaded even after a
+failure as `sandbox-integration-results`, retained for 14 days. The prerequisite
+summary is also shown in the workflow summary.
+
+For local validation, run the harness unit tests with:
+
+```sh
+python3 -m unittest discover -s tests/integration -v
+```
+
+On a prepared Linux host, run the same full suite with:
+
+```sh
+python3 scripts/podman_container_probe.py --output target/agent-integration/probe
+python3 scripts/agent_integration.py --agent all --output target/agent-integration/sandbox
+```
+
+The optional `scripts/agent_cli_integration.py --agent claude --output target/agent-integration/cli/claude` checks fresh CLI installation and startup
+without inner containers. It does not validate sandbox isolation.

@@ -1,0 +1,177 @@
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location('agent_integration', ROOT / 'scripts/agent_integration.py')
+it = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(it)
+
+
+class HarnessTest(unittest.TestCase):
+    def test_environment_does_not_inherit_credentials_or_personal_configuration(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {'OPENAI_API_KEY': 'secret', 'ANTHROPIC_API_KEY': 'secret',
+                                    'COPILOT_GITHUB_TOKEN': 'secret', 'CODEX_HOME': '/personal',
+                                    'DOCKER_HOST': '/personal/socket', 'GIT_CONFIG_COUNT': '1'}):
+            env = it.isolated_env(Path(temp))
+        self.assertEqual(env['HOME'], temp)
+        for name in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'COPILOT_GITHUB_TOKEN',
+                     'CODEX_HOME', 'DOCKER_HOST', 'GIT_CONFIG_COUNT'):
+            self.assertNotIn(name, env)
+
+    def test_real_subprocess_failure_timeout_and_redaction(self):
+        with tempfile.TemporaryDirectory() as temp:
+            env = it.isolated_env(Path(temp))
+            env['HTTPS_PROXY'] = 'https://user:password@proxy.invalid'
+            code, output = it.run([sys.executable, '-c',
+                                   'import os,sys; print(os.environ["HTTPS_PROXY"]); sys.exit(7)'],
+                                  temp, env, 5)
+            self.assertEqual(code, 7)
+            self.assertNotIn('password', output)
+            self.assertIn('[proxy redacted]', output)
+            code, _ = it.run([sys.executable, '-c', 'import time; time.sleep(60)'], temp, env, 1)
+            self.assertEqual(code, 124)
+
+    def test_failed_install_is_reported_and_cleanup_still_runs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            with patch.object(it, 'run', side_effect=[(0, 'host ready'), (1, 'installer failed')]), \
+                    patch.object(it, 'cleanup') as cleanup:
+                self.assertFalse(it.exercise('claude', output, 1))
+            cleanup.assert_called_once()
+            report = ET.parse(output / 'junit.xml').getroot()
+            self.assertEqual(report.attrib['failures'], '1')
+            self.assertEqual(report.attrib['skipped'], '3')
+            self.assertEqual((output / 'install.log').read_text(), 'installer failed')
+
+    def test_cleanup_never_removes_another_projects_containers(self):
+        containers = [
+            {'Id': 'owned', 'Labels': {'enclave.project_dir': '/test/home/sessions/one'}, 'Networks': ['owned-net']},
+            {'Id': 'other', 'Labels': {'enclave.project_dir': '/test/home-other/project'}, 'Networks': ['shared']},
+            {'Id': 'unrelated', 'Labels': {}, 'Networks': ['shared']},
+        ]
+        result = subprocess.CompletedProcess([], 0, json.dumps(containers), '')
+        with patch.object(it.shutil, 'which', return_value='/usr/bin/podman'), \
+                patch.object(it.subprocess, 'run', return_value=result) as run:
+            it.cleanup(Path('/test/home'), {})
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands, [['/usr/bin/podman', 'ps', '-a', '--format=json'],
+                                    ['/usr/bin/podman', 'rm', '-f', 'owned'],
+                                    ['/usr/bin/podman', 'network', 'rm', 'owned-net']])
+
+    def test_failed_agent_start_does_not_skip_help_or_isolation(self):
+        commands = []
+
+        def fake_run(command, cwd, env, timeout):
+            commands.append(command)
+            home = Path(env['HOME'])
+            if command[0] == str(ROOT / 'install'):
+                launcher = home / '.local/bin/jeap-agent-sandbox'
+                launcher.parent.mkdir(parents=True)
+                launcher.touch()
+            if '--version' in command:
+                return 1, 'Agent failed to start'
+            if '--help' in command:
+                return 0, 'Usage: agent [options]'
+            if 'shell' in command:
+                session = home / '.local/state/jeap-agent-sandbox/sessions/test'
+                session.mkdir(parents=True)
+                (session / 'changes.patch').write_text('diff --git a/sandbox-only.txt b/sandbox-only.txt')
+                return 0, 'JEAP_SNAPSHOT_OK'
+            return 0, 'ok'
+
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp) / 'run'
+            base.mkdir()
+            with patch.object(it, 'run', side_effect=fake_run), \
+                    patch.object(it, 'cleanup'), \
+                    patch.object(it.tempfile, 'mkdtemp', return_value=str(base)):
+                self.assertFalse(it.exercise('codex', Path(temp) / 'reports', 1))
+            report = ET.parse(Path(temp) / 'reports/junit.xml').getroot()
+            self.assertEqual(report.attrib['failures'], '1')
+            self.assertEqual(report.attrib['skipped'], '0')
+            self.assertEqual(report.find('testcase/failure').get('message'),
+                             'version: exit 1; see version.log')
+        launches = [command for command in commands if command[0].endswith('/jeap-agent-sandbox')]
+        self.assertEqual(len(launches), 3)
+        self.assertTrue(all('--ephemeral' in command for command in launches))
+        self.assertIn('--rebuild', launches[0])
+
+    def test_private_storage_cleanup_is_scoped_and_rejects_changed_configuration(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            env = it.isolated_env(home)
+            (home / 'containers').mkdir()
+            with patch.object(it.shutil, 'which', return_value='/usr/bin/podman'), \
+                    patch.object(it.subprocess, 'run') as run:
+                it.remove_private_storage(home, env)
+                self.assertEqual(run.call_args.args[0],
+                                 ['/usr/bin/podman', 'unshare', 'rm', '-rf', '--', str(home / 'containers')])
+                run.reset_mock()
+                (home / 'storage.conf').write_text('[storage]\ngraphroot="/shared"\n')
+                with self.assertRaisesRegex(ValueError, 'Refusing cleanup'):
+                    it.remove_private_storage(home, env)
+                run.assert_not_called()
+
+    def test_private_storage_cleanup_rejects_directory_symlink(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            env = it.isolated_env(home)
+            (home / 'containers').symlink_to('/tmp', target_is_directory=True)
+            with patch.object(it.subprocess, 'run') as run:
+                with self.assertRaisesRegex(ValueError, 'symlinked storage'):
+                    it.remove_private_storage(home, env)
+                run.assert_not_called()
+
+    def test_matrix_covers_all_supported_agents(self):
+        sys.path.insert(0, str(ROOT / 'sandbox/enclave'))
+        try:
+            import native
+            self.assertEqual(set(it.AGENTS), set(native.AGENTS))
+        finally:
+            sys.path.pop(0)
+
+    def test_all_agents_share_one_install_and_continue_after_agent_failure(self):
+        commands = []
+
+        def fake_run(command, cwd, env, timeout):
+            commands.append(command)
+            home = Path(env['HOME'])
+            if command[0] == str(ROOT / 'install'):
+                launcher = home / '.local/bin/jeap-agent-sandbox'
+                launcher.parent.mkdir(parents=True)
+                launcher.touch()
+            if '--version' in command:
+                return (1, 'failed') if command[1] == 'claude' else (0, '1.2.3')
+            if '--help' in command:
+                return 0, 'Usage: agent'
+            if 'shell' in command:
+                session = home / '.local/state/jeap-agent-sandbox/sessions' / command[1]
+                session.mkdir(parents=True)
+                (session / 'changes.patch').write_text('sandbox-only.txt')
+                return 0, 'JEAP_SNAPSHOT_OK'
+            return 0, 'ok'
+
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary) / 'run'
+            base.mkdir()
+            with patch.object(it, 'run', side_effect=fake_run), \
+                    patch.object(it, 'cleanup'), \
+                    patch.object(it.tempfile, 'mkdtemp', return_value=str(base)):
+                self.assertFalse(it.exercise('all', Path(temporary) / 'reports', 1))
+            report = ET.parse(Path(temporary) / 'reports/junit.xml').getroot()
+        self.assertEqual(sum(command[0] == str(ROOT / 'install') for command in commands), 1)
+        starts = [command for command in commands if command[0].endswith('/jeap-agent-sandbox')]
+        self.assertEqual(len(starts), 12)
+        self.assertEqual({command[1] for command in starts}, set(it.AGENTS))
+        self.assertEqual(len({command[0] for command in starts}), 1)
+        self.assertEqual(report.get('failures'), '1')
+        self.assertEqual(report.get('tests'), '14')
+        self.assertEqual(report.get('skipped'), '0')
