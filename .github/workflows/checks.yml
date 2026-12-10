@@ -4,6 +4,12 @@ on:
     branches: [main, 'feature/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      agent:
+        description: Agent for a focused diagnostic run (push/PR always test all)
+        type: choice
+        default: all
+        options: [all, claude, codex, copilot, opencode]
   # The release workflow runs the same checks before packaging.
   workflow_call:
 permissions:
@@ -109,7 +115,9 @@ jobs:
       # No login or model requests. These probes are not an exhaustive escape audit.
       - name: Test all 4 agents - startup, snapshots, network/files and nested PostgreSQL
         timeout-minutes: 90
-        run: python3 scripts/agent_integration.py --agent all --output target/agent-integration/sandbox
+        env:
+          TEST_AGENT: ${{ inputs.agent || 'all' }}
+        run: python3 scripts/agent_integration.py --agent "$TEST_AGENT" --output target/agent-integration/sandbox
       - name: Publish host prerequisite PASS/FAIL summary
         if: always()
         shell: bash

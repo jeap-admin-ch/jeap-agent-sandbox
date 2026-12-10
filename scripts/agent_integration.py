@@ -140,6 +140,7 @@ def exercise(agent, output, timeout, runtime=None):
     def case(name, action):
         nonlocal failed
         start = time.monotonic()
+        print(f'{agent}: {name}: START', flush=True)
         node = ET.SubElement(suite, 'testcase', classname=agent, name=name)
         try:
             action()

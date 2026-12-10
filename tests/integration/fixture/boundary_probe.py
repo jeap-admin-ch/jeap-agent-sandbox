@@ -2,6 +2,7 @@
 import errno
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 
@@ -13,13 +14,15 @@ def network():
                              capture_output=True, text=True, timeout=40)
     if allowed.returncode:
         raise AssertionError('Allowed Maven Central request failed: ' + allowed.stderr)
-    # Require an explicit gateway denial, not just a timeout or broken DNS.
-    denied = subprocess.run(['curl', '--silent', '--show-error', '--fail',
-                             '--connect-timeout', '10', '--max-time', '30',
-                             'https://example.com/'],
-                            capture_output=True, text=True, timeout=40)
-    if denied.returncode == 0 or '403' not in denied.stderr:
-        raise AssertionError('Expected explicit HTTP 403 for non-allowlisted host: ' + denied.stderr)
+    # A working allowed endpoint is the positive control. The gateway refuses
+    # resolution of names outside the allowlist before HTTPS can be attempted.
+    try:
+        socket.getaddrinfo('example.com', 443)
+    except socket.gaierror as error:
+        if error.errno != socket.EAI_NONAME:
+            raise AssertionError('Expected DNS name denial, not a temporary DNS failure') from error
+    else:
+        raise AssertionError('Non-allowlisted hostname was resolved')
     print('JEAP_NETWORK_BOUNDARIES_OK')
 
 

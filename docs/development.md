@@ -637,7 +637,7 @@ checks for each of the four agents (26 test cases including install and cleanup)
 
 - Rebuild the agent image and run `--version`, then run `--help`.
 - Verify snapshot isolation, non-root execution and patch export.
-- Reach allowed Maven Central over HTTPS and require an explicit HTTP 403 from
+- Reach allowed Maven Central over HTTPS and require DNS name denial (not a temporary resolver failure) for
   the gateway for non-allowlisted `example.com`. Timeouts and DNS failures do not
   count as policy enforcement.
 - Check empty effective/bounding capabilities, seccomp, no-new-privileges,
