@@ -225,13 +225,16 @@ def exercise(agent, output, timeout, runtime=None):
             if installed:
                 # Each agent builds its real image using the one shared sandbox installation.
                 started = case(prefix + 'version', lambda: launch(prefix + 'version',
-                               ['--rebuild', '--', '--version'], r'\d+\.\d+'))
+                               ['--rebuild', 'shell', '--', '-c', 'python3 cli_probe.py "$1" "$2"',
+                                'probe', current_agent, '--version'], r'(?m)^JEAP_AGENT_VERSION_OK\r?$'))
                 if not started:
                     for name in ('help', 'isolation', 'network', 'files', 'testcontainers'):
                         ET.SubElement(ET.SubElement(suite, 'testcase', classname=current_agent, name=prefix + name),
                                       'skipped', message='Agent image build/start failed; see version.log')
                     continue
-                case(prefix + 'help', lambda: launch(prefix + 'help', ['--', '--help'], r'usage|options|commands'))
+                case(prefix + 'help', lambda: launch(prefix + 'help',
+                     ['shell', '--', '-c', 'python3 cli_probe.py "$1" "$2"',
+                      'probe', current_agent, '--help'], r'(?m)^JEAP_AGENT_HELP_OK\r?$'))
                 probe = ('set -eu; test -f README.txt; test ! -e host-only.txt; '
                          'test "$(id -u)" -ne 0; '
                          'printf "sandbox-only\\n" > sandbox-only.txt; '

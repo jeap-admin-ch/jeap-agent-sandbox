@@ -67,6 +67,13 @@ class HarnessTest(unittest.TestCase):
                                     ['/usr/bin/podman', 'network', 'rm', 'owned-net']])
 
     def test_failed_agent_start_skips_dependent_checks(self):
+        self.assert_start_rejected((1, 'Agent failed to start'), 'version: exit 1; see version.log')
+
+    def test_build_versions_cannot_satisfy_agent_version_check(self):
+        self.assert_start_rejected((0, 'git version 2.49.0\nApache Maven 3.9.12\n'),
+                                   'version: expected output missing; see version.log')
+
+    def assert_start_rejected(self, result, expected_message):
         commands = []
 
         def fake_run(command, cwd, env, timeout):
@@ -77,7 +84,7 @@ class HarnessTest(unittest.TestCase):
                 launcher.parent.mkdir(parents=True)
                 launcher.touch()
             if '--version' in command:
-                return 1, 'Agent failed to start'
+                return result
             if '--help' in command:
                 return 0, 'Usage: agent [options]'
             if 'shell' in command and any('boundary_probe.py network' in str(arg) for arg in command):
@@ -104,7 +111,7 @@ class HarnessTest(unittest.TestCase):
             self.assertEqual(report.attrib['failures'], '1')
             self.assertEqual(report.attrib['skipped'], '5')
             self.assertEqual(report.find('testcase/failure').get('message'),
-                             'version: exit 1; see version.log')
+                             expected_message)
         launches = [command for command in commands if command[0].endswith('/jeap-agent-sandbox')]
         self.assertEqual(len(launches), 1)
         self.assertTrue(all('--ephemeral' in command for command in launches))
@@ -165,9 +172,9 @@ class HarnessTest(unittest.TestCase):
                 launcher.parent.mkdir(parents=True)
                 launcher.touch()
             if '--version' in command:
-                return (1, 'failed') if command[1] == 'claude' else (0, '1.2.3')
+                return (1, 'failed') if command[1] == 'claude' else (0, '1.2.3\nJEAP_AGENT_VERSION_OK\n')
             if '--help' in command:
-                return 0, 'Usage: agent'
+                return 0, 'Usage: agent\nJEAP_AGENT_HELP_OK\n'
             if 'shell' in command and any('boundary_probe.py network' in str(arg) for arg in command):
                 return 0, 'JEAP_NETWORK_BOUNDARIES_OK'
             if 'shell' in command and any('boundary_probe.py files' in str(arg) for arg in command):
