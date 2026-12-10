@@ -66,7 +66,7 @@ class HarnessTest(unittest.TestCase):
                                     ['/usr/bin/podman', 'rm', '-f', 'owned'],
                                     ['/usr/bin/podman', 'network', 'rm', 'owned-net']])
 
-    def test_failed_agent_start_does_not_skip_help_or_isolation(self):
+    def test_failed_agent_start_skips_dependent_checks(self):
         commands = []
 
         def fake_run(command, cwd, env, timeout):
@@ -102,11 +102,11 @@ class HarnessTest(unittest.TestCase):
                 self.assertFalse(it.exercise('codex', Path(temp) / 'reports', 1))
             report = ET.parse(Path(temp) / 'reports/junit.xml').getroot()
             self.assertEqual(report.attrib['failures'], '1')
-            self.assertEqual(report.attrib['skipped'], '0')
+            self.assertEqual(report.attrib['skipped'], '5')
             self.assertEqual(report.find('testcase/failure').get('message'),
                              'version: exit 1; see version.log')
         launches = [command for command in commands if command[0].endswith('/jeap-agent-sandbox')]
-        self.assertEqual(len(launches), 6)
+        self.assertEqual(len(launches), 1)
         self.assertTrue(all('--ephemeral' in command for command in launches))
         self.assertIn('--rebuild', launches[0])
 
@@ -191,9 +191,9 @@ class HarnessTest(unittest.TestCase):
             report = ET.parse(Path(temporary) / 'reports/junit.xml').getroot()
         self.assertEqual(sum(command[0] == str(ROOT / 'install') for command in commands), 1)
         starts = [command for command in commands if command[0].endswith('/jeap-agent-sandbox')]
-        self.assertEqual(len(starts), 24)
+        self.assertEqual(len(starts), 19)
         self.assertEqual({command[1] for command in starts}, set(it.AGENTS))
         self.assertEqual(len({command[0] for command in starts}), 1)
         self.assertEqual(report.get('failures'), '1')
         self.assertEqual(report.get('tests'), '26')
-        self.assertEqual(report.get('skipped'), '0')
+        self.assertEqual(report.get('skipped'), '5')

@@ -19,6 +19,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Download the pinned Maven distribution from the Apache archive and skip
+  dependent integration probes after an agent image build/start failure.
+
 - Develop directly on GitHub and run checks on feature-branch pushes; remove
   the Jenkins pipeline.
 

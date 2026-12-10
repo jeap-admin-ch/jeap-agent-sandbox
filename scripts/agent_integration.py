@@ -224,7 +224,13 @@ def exercise(agent, output, timeout, runtime=None):
             prefix = current_agent + '.' if len(agents) > 1 else ''
             if installed:
                 # Each agent builds its real image using the one shared sandbox installation.
-                case(prefix + 'version', lambda: launch(prefix + 'version', ['--rebuild', '--', '--version'], r'\d+\.\d+'))
+                started = case(prefix + 'version', lambda: launch(prefix + 'version',
+                               ['--rebuild', '--', '--version'], r'\d+\.\d+'))
+                if not started:
+                    for name in ('help', 'isolation', 'network', 'files', 'testcontainers'):
+                        ET.SubElement(ET.SubElement(suite, 'testcase', classname=current_agent, name=prefix + name),
+                                      'skipped', message='Agent image build/start failed; see version.log')
+                    continue
                 case(prefix + 'help', lambda: launch(prefix + 'help', ['--', '--help'], r'usage|options|commands'))
                 probe = ('set -eu; test -f README.txt; test ! -e host-only.txt; '
                          'test "$(id -u)" -ne 0; '
