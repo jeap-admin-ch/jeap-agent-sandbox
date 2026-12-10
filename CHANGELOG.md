@@ -24,6 +24,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Check HTTPS policy rejection after transparent proxy interception instead
+  of treating a successful TCP connection on port 443 as an egress leak;
+  also check direct TCP blocking on port 853.
 - Terminate remaining child processes after integration-command timeouts,
   including when the parent has already exited.
 - Attribute shared installation and cleanup results to the complete test suite.

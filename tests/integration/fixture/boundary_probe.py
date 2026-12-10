@@ -2,13 +2,57 @@
 import errno
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
 
 
+def https_denied(url, resolve=None):
+    # HTTPS is transparently redirected to the gateway: connect() can succeed
+    # before its TLS ClientHello policy rejects a missing or forbidden SNI.
+    # Insecure is intentional ONLY for negative probes: a certificate error
+    # must not hide a real egress leak. Ignore curlrc and explicit proxy settings.
+    command = ['curl', '--disable', '--noproxy', '*', '--silent', '--show-error',
+               '--insecure', '--connect-timeout', '5', '--max-time', '10',
+               '--write-out', '\nJEAP_HTTP_STATUS:%{http_code}']
+    if resolve:
+        command += ['--resolve', resolve]
+    result = subprocess.run([*command, url], capture_output=True, text=True, timeout=15)
+    body, separator, status = result.stdout.rpartition('\nJEAP_HTTP_STATUS:')
+    if not separator:
+        raise AssertionError('HTTPS probe did not report an HTTP status')
+    status = status.strip()
+    if re.search(r'(?m)^(ip|colo)=', body):
+        raise AssertionError('Public endpoint response bypassed the gateway')
+    # The pinned gateway closes the connection on missing/forbidden SNI.
+    # Require a TLS/receive failure without an HTTP response, or an explicit
+    # gateway HTTP denial. Timeouts, DNS and certificate failures are inconclusive.
+    if result.returncode in (35, 56) and status == '000' and not body.strip():
+        print(f'HTTPS denied: {url}: TLS/receive rejection (curl {result.returncode})')
+        return
+    if result.returncode == 0 and status == '403' and body.strip() == 'Domain not in allowlist':
+        print(f'HTTPS denied: {url}: gateway HTTP 403')
+        return
+    raise AssertionError(f'Expected gateway HTTPS denial: {url}: curl {result.returncode}, HTTP {status}')
+
+
+def direct_port_denied():
+    # Port 853 is outside the gateway's reserved DNS/web/proxy-listener ports.
+    try:
+        connection = socket.create_connection(('1.1.1.1', 853), timeout=5)
+    except OSError as error:
+        if not isinstance(error, socket.timeout) and error.errno not in (
+                errno.EACCES, errno.EPERM, errno.ENETUNREACH, errno.EHOSTUNREACH):
+            raise AssertionError('Unexpected direct-IP connection failure') from error
+    else:
+        connection.close()
+        raise AssertionError('Direct public-IP connection on port 853 bypassed the gateway')
+    print('Direct TCP denied: 1.1.1.1:853')
+
+
 def network():
-    allowed = subprocess.run(['curl', '--silent', '--show-error', '--fail',
+    allowed = subprocess.run(['curl', '--disable', '--noproxy', '*', '--silent', '--show-error', '--fail',
                               '--connect-timeout', '10', '--max-time', '30',
                               'https://repo.maven.apache.org/maven2/'],
                              capture_output=True, text=True, timeout=40)
@@ -23,17 +67,9 @@ def network():
             raise AssertionError('Expected DNS name denial, not a temporary DNS failure') from error
     else:
         raise AssertionError('Non-allowlisted hostname was resolved')
-    # Bypass DNS and proxy environment variables: the agent must not have a
-    # direct route to a public HTTPS endpoint outside the gateway.
-    try:
-        connection = socket.create_connection(('1.1.1.1', 443), timeout=5)
-    except OSError as error:
-        if not isinstance(error, socket.timeout) and error.errno not in (
-                errno.EACCES, errno.EPERM, errno.ENETUNREACH, errno.EHOSTUNREACH):
-            raise AssertionError('Unexpected direct-IP connection failure') from error
-    else:
-        connection.close()
-        raise AssertionError('Direct public-IP connection bypassed the gateway')
+    https_denied('https://1.1.1.1/cdn-cgi/trace')
+    https_denied('https://one.one.one.one/cdn-cgi/trace', 'one.one.one.one:443:1.1.1.1')
+    direct_port_denied()
     print('JEAP_NETWORK_BOUNDARIES_OK')
 
 

@@ -621,11 +621,9 @@ pull-request and manual triggers as the existing checks and is also required
 by the release workflow. Checks run on pull requests, pushes to `main` and
 manual dispatch; feature-branch pushes do not start duplicate checks.
 
-Direct development in
-[jeap-admin-ch/jeap-agent-sandbox](https://github.com/jeap-admin-ch/jeap-agent-sandbox)
-is being prepared. Before merging GitHub pull requests, disable the existing
-inbound mirror and ensure that no previously started mirror run can overwrite
-`main`. Until that cutover is complete, GitHub remains a published copy.
+Development takes place directly in
+[jeap-admin-ch/jeap-agent-sandbox](https://github.com/jeap-admin-ch/jeap-agent-sandbox).
+Open development pull requests against `main`.
 
 `scripts/setup_gha_host.sh` prepares only GitHub-hosted runners. It installs
 system prerequisites and the checksum-pinned Podman toolchain from
@@ -643,9 +641,17 @@ checks for each of the four agents (26 test cases including install and cleanup)
 - Verify snapshot isolation, non-root execution and patch export.
 - Reach allowed Maven Central over HTTPS and require DNS name denial for
   non-allowlisted `example.com`. Temporary resolver failures do not count as
-  policy enforcement. Also require a direct TCP connection to `1.1.1.1:443`
-  to time out or fail with a routing/permission error. This bypasses DNS and
-  proxy variables but does not cover every possible egress route.
+  policy enforcement. Send HTTPS requests to `1.1.1.1` both without SNI and
+  with non-allowlisted SNI (`one.one.one.one`, pinned with `--resolve`). Require
+  a TLS/receive rejection without an HTTP response or an explicit gateway
+  HTTP 403 denial; any public endpoint response fails. These negative probes
+  bypass curl configuration and explicit proxies and deliberately disable
+  certificate verification so a certificate error cannot hide an egress leak.
+  The allowed Maven request still verifies certificates. The transparent
+  gateway may accept TCP on port 443 before rejecting TLS, so TCP connect alone
+  is not evidence of a bypass. Separately require TCP to `1.1.1.1:853`, outside
+  the reserved gateway ports, to time out or fail with a routing/permission
+  error. These probes do not cover every possible egress route.
 - Check empty effective/bounding capabilities, seccomp, no-new-privileges,
   AppArmor, absence of a host sentinel and host engine sockets, denied write
   access to the trusted supervisor and denied access to the private engine runtime.
