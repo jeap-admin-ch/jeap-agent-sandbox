@@ -612,3 +612,77 @@ license notices, and run a real image build plus version/compile/venv and Java
 gateway-TLS checks. `development_setup.py` owns profile selection; external organization features must
 not acquire VM-tool discovery or language installation again. See
 [profile contract](#development-profiles) for the public contract.
+
+## Full sandbox integration on GitHub Actions
+
+The `sandbox` job in `.github/workflows/checks.yml` runs on a fresh
+`ubuntu-24.04` x86-64 VM, directly as the runner user. It runs on the same push,
+pull-request and manual triggers as the existing checks and is also required
+by the release workflow. Checks run on pull requests, pushes to `main` and
+manual dispatch; feature-branch pushes do not start duplicate checks.
+
+Development takes place directly in
+[jeap-admin-ch/jeap-agent-sandbox](https://github.com/jeap-admin-ch/jeap-agent-sandbox).
+Open development pull requests against `main`.
+
+`scripts/setup_gha_host.sh` prepares only GitHub-hosted runners. It installs
+system prerequisites and the checksum-pinned Podman toolchain from
+`install_container_tools.py`, then uses `setup_host.py` to allocate subordinate
+IDs and load the normal sandbox AppArmor profile. Two additional host AppArmor
+profiles permit user-namespace creation by the pinned Podman executable and
+`unshare` on Ubuntu 24.04. The global user-namespace restriction and the inner
+sandbox policy remain enabled. No outer job container is used.
+
+The prerequisite probe must pass before `agent_integration.py --agent all`
+installs the sandbox once with the `java-25` development profile and runs six
+checks for each of the four agents (26 test cases including install and cleanup):
+
+- Rebuild the agent image and run `--version`, then run `--help`.
+- Verify snapshot isolation, non-root execution and patch export.
+- Reach allowed Maven Central over HTTPS and require DNS name denial for
+  non-allowlisted `example.com`. Temporary resolver failures do not count as
+  policy enforcement. Send HTTPS requests to `1.1.1.1` both without SNI and
+  with non-allowlisted SNI (`one.one.one.one`, pinned with `--resolve`). Require
+  a TLS/receive rejection without an HTTP response or an explicit gateway
+  HTTP 403 denial; any public endpoint response fails. These negative probes
+  bypass curl configuration and explicit proxies and deliberately disable
+  certificate verification so a certificate error cannot hide an egress leak.
+  The allowed Maven request still verifies certificates. The transparent
+  gateway may accept TCP on port 443 before rejecting TLS, so TCP connect alone
+  is not evidence of a bypass. Separately require TCP to `1.1.1.1:853` and
+  `[2606:4700:4700::1111]:853`, outside the reserved gateway ports, to time out
+  or fail with a routing/permission error; for IPv6, a missing IPv6 address or
+  address family also counts as blocked. These probes do not cover every
+  possible egress route.
+- Check empty effective/bounding capabilities, seccomp, no-new-privileges,
+  AppArmor, absence of a host sentinel and host engine sockets, denied write
+  access to the trusted supervisor and denied access to the private engine runtime.
+- Run `jeap-testcontainers smoke` inside the sandbox: start PostgreSQL through
+  the private engine API, connect over a dynamic local JDBC port, execute
+  `SELECT 42` and close the container.
+
+These checks need no subscription. They do not cover login/TUI flows, model
+requests, every network bypass, or all possible sandbox escapes.
+Tests use fresh temporary homes and private Podman storage, with no
+agent accounts, model calls or shared image cache. The job has a 120-minute
+limit. Setup logs, probe diagnostics and JUnit XML are uploaded even after a
+failure as `sandbox-integration-results`, retained for 14 days. The prerequisite
+summary is also shown in the workflow summary.
+
+For local validation, run the harness unit tests with:
+
+```sh
+python3 -m unittest discover -s tests/integration -v
+```
+
+On a prepared Linux host, run the same full suite with:
+
+```sh
+python3 scripts/podman_container_probe.py --output target/agent-integration/probe
+python3 scripts/agent_integration.py --agent all --output target/agent-integration/sandbox
+```
+
+The local diagnostic tool `scripts/agent_cli_integration.py --agent claude --output target/agent-integration/cli/claude`
+checks fresh CLI installation and startup without inner containers. It is not
+run as a CI integration job and does not validate sandbox isolation. Its harness
+unit tests run in CI; actual CLI startup is covered by the full sandbox job.
