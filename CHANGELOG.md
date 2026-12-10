@@ -9,6 +9,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Per-agent runtime checks for network allowlist enforcement, file and privilege
+  boundaries, and nested PostgreSQL with Testcontainers and JDBC.
+
 - Full sandbox integration on GitHub-hosted Ubuntu VMs with pinned Podman,
   explicit host preparation and archived test reports for all four agents.
 - Account-free agent installation, CLI startup and snapshot-isolation tests,

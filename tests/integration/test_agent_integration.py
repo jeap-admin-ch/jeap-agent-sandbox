@@ -48,7 +48,7 @@ class HarnessTest(unittest.TestCase):
             cleanup.assert_called_once()
             report = ET.parse(output / 'junit.xml').getroot()
             self.assertEqual(report.attrib['failures'], '1')
-            self.assertEqual(report.attrib['skipped'], '3')
+            self.assertEqual(report.attrib['skipped'], '6')
             self.assertEqual((output / 'install.log').read_text(), 'installer failed')
 
     def test_cleanup_never_removes_another_projects_containers(self):
@@ -80,6 +80,12 @@ class HarnessTest(unittest.TestCase):
                 return 1, 'Agent failed to start'
             if '--help' in command:
                 return 0, 'Usage: agent [options]'
+            if 'shell' in command and any('boundary_probe.py network' in str(arg) for arg in command):
+                return 0, 'JEAP_NETWORK_BOUNDARIES_OK'
+            if 'shell' in command and any('boundary_probe.py files' in str(arg) for arg in command):
+                return 0, 'JEAP_FILE_BOUNDARIES_OK'
+            if 'shell' in command and any('jeap-testcontainers smoke' in str(arg) for arg in command):
+                return 0, 'JEAP_TESTCONTAINERS_OK'
             if 'shell' in command:
                 session = home / '.local/state/jeap-agent-sandbox/sessions/test'
                 session.mkdir(parents=True)
@@ -100,7 +106,7 @@ class HarnessTest(unittest.TestCase):
             self.assertEqual(report.find('testcase/failure').get('message'),
                              'version: exit 1; see version.log')
         launches = [command for command in commands if command[0].endswith('/jeap-agent-sandbox')]
-        self.assertEqual(len(launches), 3)
+        self.assertEqual(len(launches), 6)
         self.assertTrue(all('--ephemeral' in command for command in launches))
         self.assertIn('--rebuild', launches[0])
 
@@ -162,6 +168,12 @@ class HarnessTest(unittest.TestCase):
                 return (1, 'failed') if command[1] == 'claude' else (0, '1.2.3')
             if '--help' in command:
                 return 0, 'Usage: agent'
+            if 'shell' in command and any('boundary_probe.py network' in str(arg) for arg in command):
+                return 0, 'JEAP_NETWORK_BOUNDARIES_OK'
+            if 'shell' in command and any('boundary_probe.py files' in str(arg) for arg in command):
+                return 0, 'JEAP_FILE_BOUNDARIES_OK'
+            if 'shell' in command and any('jeap-testcontainers smoke' in str(arg) for arg in command):
+                return 0, 'JEAP_TESTCONTAINERS_OK'
             if 'shell' in command:
                 session = home / '.local/state/jeap-agent-sandbox/sessions' / command[1]
                 session.mkdir(parents=True)
@@ -179,9 +191,9 @@ class HarnessTest(unittest.TestCase):
             report = ET.parse(Path(temporary) / 'reports/junit.xml').getroot()
         self.assertEqual(sum(command[0] == str(ROOT / 'install') for command in commands), 1)
         starts = [command for command in commands if command[0].endswith('/jeap-agent-sandbox')]
-        self.assertEqual(len(starts), 12)
+        self.assertEqual(len(starts), 24)
         self.assertEqual({command[1] for command in starts}, set(it.AGENTS))
         self.assertEqual(len({command[0] for command in starts}), 1)
         self.assertEqual(report.get('failures'), '1')
-        self.assertEqual(report.get('tests'), '14')
+        self.assertEqual(report.get('tests'), '26')
         self.assertEqual(report.get('skipped'), '0')

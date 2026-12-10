@@ -84,7 +84,7 @@ jobs:
           go test ./internal/gateway/mitm/
 
   sandbox:
-    name: Agent startup and snapshot integration (4 agents)
+    name: Agent startup, boundaries and Testcontainers (4 agents)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -103,12 +103,11 @@ jobs:
       - name: Verify devices, user namespaces, Podman, AppArmor and a real container
         timeout-minutes: 10
         run: python3 scripts/podman_container_probe.py --output target/agent-integration/probe
-      # One fresh installation, then three checks per agent (Claude, Codex,
-      # Copilot, OpenCode): rebuild image and --version, --help, snapshot write
-      # and patch export. The snapshot check runs as non-root and verifies that
-      # an uncommitted host file is absent and the host checkout is unchanged.
-      # No login, model requests, interactive TUI or hostile escape attempts.
-      - name: Install once; test version, help and snapshot isolation for all 4 agents
+      # One fresh Java-enabled installation. Six checks per agent: version,
+      # help, snapshot patch export, allowed/denied HTTPS, file/privilege bounds,
+      # and real nested PostgreSQL via Testcontainers with a JDBC SELECT 42.
+      # No login or model requests. These probes are not an exhaustive escape audit.
+      - name: Test all 4 agents - startup, snapshots, network/files and nested PostgreSQL
         timeout-minutes: 90
         run: python3 scripts/agent_integration.py --agent all --output target/agent-integration/sandbox
       - name: Publish host prerequisite PASS/FAIL summary

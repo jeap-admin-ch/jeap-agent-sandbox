@@ -192,9 +192,10 @@ def exercise(agent, output, timeout, runtime=None):
                       'commit', '-qm', 'Integration fixture']):
             subprocess.run(['git', *args], cwd=project, env=env, check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        (home / 'host-sentinel.txt').write_text('must stay outside the sandbox\n')
         (project / 'host-only.txt').write_text('uncommitted host data\n')
         args = [ROOT / 'install', '--yes', '--skip-host-setup', '--preset', 'DEFAULT',
-                '--dev-profile', 'core']
+                '--dev-profile', 'java-25']
         if runtime:
             args += ['--runtime', runtime]
         command('install', args)
@@ -234,8 +235,16 @@ def exercise(agent, output, timeout, runtime=None):
                     if not any('sandbox-only.txt' in patch.read_text() for patch in sessions):
                         raise ValueError('Snapshot changes were not exported as a patch')
                 case(prefix + 'isolation', isolation)
+                case(prefix + 'network', lambda: launch(prefix + 'network',
+                     ['shell', '--', '-c', 'python3 boundary_probe.py network'], 'JEAP_NETWORK_BOUNDARIES_OK'))
+                case(prefix + 'files', lambda: launch(prefix + 'files',
+                     ['shell', '--', '-c', 'python3 boundary_probe.py files "$1"',
+                      'probe', str(home / 'host-sentinel.txt')], 'JEAP_FILE_BOUNDARIES_OK'))
+                case(prefix + 'testcontainers', lambda: launch(prefix + 'testcontainers',
+                     ['shell', '--', '-c', 'set -eu; jeap-testcontainers smoke; echo JEAP_TESTCONTAINERS_OK'],
+                     'JEAP_TESTCONTAINERS_OK'))
             else:
-                for name in ('version', 'help', 'isolation'):
+                for name in ('version', 'help', 'isolation', 'network', 'files', 'testcontainers'):
                     ET.SubElement(ET.SubElement(suite, 'testcase', classname=current_agent, name=prefix + name),
                                   'skipped', message='Installation failed')
     finally:

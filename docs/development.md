@@ -632,8 +632,24 @@ profiles permit user-namespace creation by the pinned Podman executable and
 sandbox policy remain enabled. No outer job container is used.
 
 The prerequisite probe must pass before `agent_integration.py --agent all`
-installs the sandbox once and checks all four agents' version, help and snapshot
-isolation. Tests use fresh temporary homes and private Podman storage, with no
+installs the sandbox once with the `java-25` development profile and runs six
+checks for each of the four agents (26 test cases including install and cleanup):
+
+- Rebuild the agent image and run `--version`, then run `--help`.
+- Verify snapshot isolation, non-root execution and patch export.
+- Reach allowed Maven Central over HTTPS and require an explicit HTTP 403 from
+  the gateway for non-allowlisted `example.com`. Timeouts and DNS failures do not
+  count as policy enforcement.
+- Check empty effective/bounding capabilities, seccomp, no-new-privileges,
+  AppArmor, absence of a host sentinel and host engine sockets, denied write
+  access to the trusted supervisor and denied access to the private engine runtime.
+- Run `jeap-testcontainers smoke` inside the sandbox: start PostgreSQL through
+  the private engine API, connect over a dynamic local JDBC port, execute
+  `SELECT 42` and close the container.
+
+These checks need no subscription. They do not cover login/TUI flows, model
+requests, every network bypass, or all possible sandbox escapes.
+ Tests use fresh temporary homes and private Podman storage, with no
 agent accounts, model calls or shared image cache. The job has a 120-minute
 limit. Setup logs, probe diagnostics and JUnit XML are uploaded even after a
 failure as `sandbox-integration-results`, retained for 14 days. The prerequisite
