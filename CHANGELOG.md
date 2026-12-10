@@ -18,6 +18,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Cancel superseded check runs for the same source branch, including manual runs.
 - Skip dependent integration probes after an agent image build/start failure.
 - Run checks on pull requests and main-branch pushes without duplicate
   feature-branch push runs.

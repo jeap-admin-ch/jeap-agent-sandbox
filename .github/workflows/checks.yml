@@ -15,8 +15,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: checks-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # PR and manual runs share the source branch; forks remain independent.
+  group: checks-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.ref_type }}-${{ github.head_ref || github.ref_name }}
+  # Keep tag-based release checks running to completion.
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
 jobs:
   helpers:
     name: Python unit tests (${{ matrix.python-version }})
