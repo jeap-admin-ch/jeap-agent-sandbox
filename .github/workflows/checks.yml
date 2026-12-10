@@ -15,10 +15,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  # PR and manual runs share the source branch; forks remain independent.
-  group: checks-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.ref_type }}-${{ github.head_ref || github.ref_name }}
-  # Keep tag-based release checks running to completion.
-  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+  # One group per source branch and trigger kind: a manual diagnostic run does
+  # not cancel the full PR checks of the same branch. Forks remain independent.
+  group: checks-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'auto' }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.ref_type }}-${{ github.head_ref || github.ref_name }}
+  # Every main push and tag-based release check runs to completion.
+  cancel-in-progress: ${{ github.ref_type == 'branch' && github.ref != 'refs/heads/main' }}
 jobs:
   helpers:
     name: Python unit tests (${{ matrix.python-version }})
