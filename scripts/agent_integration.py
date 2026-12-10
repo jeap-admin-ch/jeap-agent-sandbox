@@ -182,9 +182,10 @@ def exercise(agent, output, timeout, runtime=None):
         command('host-check', [sys.executable, '-c',
                 'import sys; sys.path.insert(0, sys.argv[1]); '
                 'from nested_setup import check_host; check_host()', ROOT / 'sandbox/enclave'])
-        for args in (['init', '-q'], ['add', '.'],
-                     ['-c', 'user.name=Integration Test', '-c', 'user.email=it@localhost',
-                      'commit', '-qm', 'Integration fixture']):
+        # The launcher reads the fixture identity again when it creates a snapshot.
+        for args in (['init', '-q'], ['config', '--local', 'user.name', 'Integration Test'],
+                     ['config', '--local', 'user.email', 'it@localhost'],
+                     ['add', '.'], ['commit', '-qm', 'Integration fixture']):
             subprocess.run(['git', *args], cwd=project, env=env, check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         (project / 'host-only.txt').write_text('uncommitted host data\n')
