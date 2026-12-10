@@ -9,19 +9,38 @@ from unittest.mock import Mock, patch
 spec = importlib.util.spec_from_file_location('boundary_probe', Path(__file__).parent / 'fixture/boundary_probe.py')
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
+runner_spec = importlib.util.spec_from_file_location(
+    'nested_podman_runner', Path(__file__).resolve().parents[2] / 'sandbox/enclave/nested-podman/runner.py')
+runner = importlib.util.module_from_spec(runner_spec)
+runner_spec.loader.exec_module(runner)
 
 
 class FileBoundaryTest(unittest.TestCase):
-    def test_missing_private_runtime_has_a_clear_assertion(self):
-        status = 'CapEff: 0\nCapBnd: 0\nNoNewPrivs: 1\nSeccomp: 2\n'
+    STATUS = 'CapEff: 0\nCapBnd: 0\nNoNewPrivs: 1\nSeccomp: 2\n'
+
+    def files(self, label):
         with patch.object(probe.os, 'getuid', return_value=1000), \
-                patch.object(Path, 'read_text', side_effect=[status, 'jeap-agent-engine']), \
+                patch.object(Path, 'read_text', side_effect=[self.STATUS, label + '\n']), \
                 patch.object(Path, 'exists', return_value=False), \
                 patch.object(Path, 'is_file', return_value=True), \
                 patch.object(Path, 'open', side_effect=PermissionError(errno.EACCES, 'denied')), \
                 patch.object(Path, 'iterdir', side_effect=FileNotFoundError()):
-            with self.assertRaisesRegex(AssertionError, 'Private engine runtime is missing'):
-                probe.files('/host-sentinel')
+            probe.files('/host-sentinel')
+
+    def test_missing_private_runtime_has_a_clear_assertion(self):
+        with self.assertRaisesRegex(AssertionError, 'Private engine runtime is missing'):
+            self.files('jeap-agent-engine (enforce)')
+
+    def test_apparmor_profile_must_enforce(self):
+        for label in ('jeap-agent-engine (enforce)', 'jeap-agent-engine//&unconfined (enforce)'):
+            with self.subTest(label=label), self.assertRaisesRegex(AssertionError, 'runtime is missing'):
+                self.files(label)
+        for label in ('jeap-agent-engine (complain)', 'jeap-agent-engine//&unconfined (complain)', 'unconfined'):
+            with self.subTest(label=label), self.assertRaisesRegex(AssertionError, 'enforcing sandbox AppArmor'):
+                self.files(label)
+
+    def test_probe_accepts_exactly_the_labels_of_the_engine_preflight(self):
+        self.assertEqual(probe.ENGINE_PROFILE_LABELS, runner.ENGINE_PROFILE_LABELS)
 
 
 class NetworkBoundaryTest(unittest.TestCase):

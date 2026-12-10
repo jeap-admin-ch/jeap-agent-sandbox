@@ -7,6 +7,9 @@ import socket
 import subprocess
 import sys
 
+# Listed independently of the implementation: complain mode or another profile must fail.
+ENGINE_PROFILE_LABELS = ('jeap-agent-engine (enforce)', 'jeap-agent-engine//&unconfined (enforce)')
+
 
 def https_denied(url, resolve=None):
     # HTTPS is transparently redirected to the gateway: connect() can succeed
@@ -88,8 +91,9 @@ def files(host_sentinel):
             raise AssertionError(field + ' must be empty')
     if status['NoNewPrivs'].strip() != '1' or status['Seccomp'].strip() != '2':
         raise AssertionError('NoNewPrivs and seccomp filtering must be active')
-    if 'jeap-agent-engine' not in Path('/proc/self/attr/current').read_text():
-        raise AssertionError('Expected sandbox AppArmor profile')
+    label = Path('/proc/self/attr/current').read_text().strip()
+    if label not in ENGINE_PROFILE_LABELS:
+        raise AssertionError('Expected enforcing sandbox AppArmor profile, got: ' + label)
     if Path(host_sentinel).exists():
         raise AssertionError('Host-only sentinel exposed inside sandbox')
     for socket_path in ('/var/run/docker.sock', '/run/podman/podman.sock'):

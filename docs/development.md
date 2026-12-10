@@ -663,8 +663,9 @@ checks for each of the four agents (26 test cases including install and cleanup)
   or fail with a routing/permission error; for IPv6, a missing IPv6 address or
   address family also counts as blocked. These probes do not cover every
   possible egress route.
-- Check empty effective/bounding capabilities, seccomp, no-new-privileges,
-  AppArmor, absence of a host sentinel and host engine sockets, denied write
+- Check empty effective/bounding capabilities, seccomp, no-new-privileges, the
+  enforcing `jeap-agent-engine` AppArmor profile (also when stacked with
+  `unconfined`), absence of a host sentinel and host engine sockets, denied write
   access to the trusted supervisor and denied access to the private engine runtime.
 - Run `jeap-testcontainers smoke` inside the sandbox: start PostgreSQL through
   the private engine API, connect over a dynamic local JDBC port, execute

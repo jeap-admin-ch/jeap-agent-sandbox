@@ -7,12 +7,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed
-
-- Accept the stacked AppArmor label `jeap-agent-engine//&unconfined` that newer
-  kernels and AppArmor 5 report for the private engine profile, so sessions and
-  Testcontainers start again on hosts such as Ubuntu 26.04.
-
 ## [0.3.0] - 2026-12-10
 
 ### Added
@@ -27,6 +21,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Allow Docker Hub's S3 download redirects in DEFAULT for nested image pulls.
+- Accept the stacked AppArmor label `jeap-agent-engine//&unconfined` that newer
+  kernels and AppArmor 5 report for the private engine profile, so sessions and
+  Testcontainers start again on hosts such as Ubuntu 26.04.
 
 ## [0.2.4] - 2026-12-08
 

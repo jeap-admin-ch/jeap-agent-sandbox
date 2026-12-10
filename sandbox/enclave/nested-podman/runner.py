@@ -14,6 +14,11 @@ import tempfile
 import time
 
 
+# Newer kernels report the private profile stacked with "unconfined"; the
+# stack confines to the intersection, so it is the same policy.
+ENGINE_PROFILE_LABELS = ('jeap-agent-engine (enforce)', 'jeap-agent-engine//&unconfined (enforce)')
+
+
 class Blocked(RuntimeError):
     pass
 
@@ -36,7 +41,7 @@ def preflight():
     check_boundary(os.geteuid(), Path('/.dockerenv').exists() or Path('/run/.containerenv').exists(),
                    status, [Path(p).exists() for p in ('/var/run/docker.sock', '/run/podman/podman.sock')])
     if os.environ.get('DOCKER_HOST') == 'unix:///tmp/jeap-nested-engine/client.sock':
-        if Path('/proc/self/attr/current').read_text().strip() not in ('jeap-agent-engine (enforce)', 'jeap-agent-engine//&unconfined (enforce)'):
+        if Path('/proc/self/attr/current').read_text().strip() not in ENGINE_PROFILE_LABELS:
             raise Blocked('The private session profile is not enforcing.')
         return {key: status[key] for key in ('CapEff', 'NoNewPrivs', 'Seccomp')}
     if not shutil.which('unshare'):

@@ -55,6 +55,34 @@ class NestedPodman(unittest.TestCase):
             self.assertEqual(call.call_count, 1)
             self.assertEqual(call.call_args.args[0], ['unshare', '--user', '--map-root-user', 'true'])
 
+    def test_private_engine_requires_enforcing_profile_including_stacked_label(self):
+        status = 'CapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n'
+        def exists(path):
+            return str(path) == '/.dockerenv'
+        for label, accepted in (('jeap-agent-engine (enforce)', True),
+                                ('jeap-agent-engine//&unconfined (enforce)', True),
+                                ('jeap-agent-engine (complain)', False),
+                                ('jeap-agent-engine//&unconfined (complain)', False),
+                                ('unconfined', False)):
+            with self.subTest(label=label), patch.object(runner.os, 'geteuid', return_value=1000), \
+                    patch.dict(runner.os.environ, {'DOCKER_HOST': 'unix:///tmp/jeap-nested-engine/client.sock'}), \
+                    patch.object(Path, 'exists', exists), \
+                    patch.object(Path, 'read_text', side_effect=[status, label + '\n']):
+                if accepted:
+                    self.assertEqual(runner.preflight()['Seccomp'], '2')
+                else:
+                    with self.assertRaisesRegex(runner.Blocked, 'not enforcing'):
+                        runner.preflight()
+            with self.subTest(label=label, component='session'), \
+                    patch.object(session.os, 'getuid', return_value=0), \
+                    patch.object(Path, 'read_text', side_effect=[status, label + '\n']):
+                if accepted:
+                    session.check_security_prerequisites()
+                else:
+                    with self.assertRaisesRegex(ValueError, 'security prerequisites'):
+                        session.check_security_prerequisites()
+        self.assertEqual(session.ENGINE_PROFILE_LABELS, runner.ENGINE_PROFILE_LABELS)
+
     def test_test_process_can_only_select_private_endpoint(self):
         root = Path('/tmp/private-test-engine')
         env = runner.engine_environment(root, {
