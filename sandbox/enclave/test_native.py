@@ -110,7 +110,9 @@ class NativeSetup(unittest.TestCase):
         invalid = [[], [42], {'allow_hosts': 'example.com'}, {'direct_hosts': ['missing.example']},
                    {'upstream_proxy_env': False}, {'unknown': []}, '{invalid json',
                    {'aws_sso': {'start_url': 'http://example.test'}},
-                   {'github_token_env': 'PATH'}, {'extensions': []}]
+                   {'github_token_env': 'PATH'}, {'extensions': []},
+                   {'host_credentials': {'gateway': {}}},
+                   {'host_credentials': {'feature_auth': [{'kind': 'file', 'feature': 'team'}]}}]
         with tempfile.TemporaryDirectory() as temporary:
             for data in invalid:
                 body = data if isinstance(data, str) else json.dumps(data)

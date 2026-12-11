@@ -263,6 +263,14 @@ New snapshot paths produce new native project stores and package-cache paths.
 The OpenCode cache in section 8 avoids this only for plugin packages. It does not
 share session history or all package caches across projects.
 
+When a preset selects `host_credentials.feature_auth`, the launcher may update
+validated files below `STATE/features/NAME/auth/` before startup: the sanitized
+single-context kubeconfig at `kube/agents-dev.config`, matching AWS SSO entries
+at `sso/cache/<sha1>.json`, and the non-secret import inventory next to that
+cache. It never copies an arbitrary host directory. Gateway imports remain in
+the Enclave process environment and native secret store rather than this auth
+directory.
+
 ## 6. Docker adapter and image build
 
 Code: [`docker_build.py`](../sandbox/enclave/docker_build.py).

@@ -168,6 +168,66 @@ installation/cache locations and in-container paths such as `/opt/jeap-tools`
 remain part of the core. Team tools such as AWS CLI belong in the optional team
 feature, alongside the SSO and credential settings they need.
 
+An organization preset may also select validated host credential imports. These
+run before every session, without executing a preset-supplied command. Gateway
+imports must target a variable declared as `proxyManaged` by the named feature:
+
+```json
+{
+  "host_credentials": {
+    "gateway": [
+      {
+        "kind": "json_entry",
+        "feature": "team-tools",
+        "variable": "TEAM_API_TOKEN",
+        "path": "~/.config/team-api/logins.json",
+        "origin": "https://api.example.org"
+      }
+    ]
+  }
+}
+```
+
+`json_entry` selects one list entry by `baseUrl` and reads `token` by default.
+Optional `token_field`, `user_field` and `encoding: "basic"` support clients
+whose private login registry stores HTTP Basic credentials. `json_map` selects
+an object by `entry`; `curlrc` accepts one Authorization Bearer header.
+`kind: "argocd"` resolves a JSON Argo CD CLI context referenced by its registry
+entry. `gh_account` obtains a token for the unique host `gh` account selected by
+`suffix` or `exclude_suffix`; only the fixed `gh auth` commands are executed.
+Explicit environment variables take precedence over imported values.
+
+Credentials that must be readable by a CLI rather than substituted by the
+gateway use `feature_auth`. `kubeconfig` accepts only a private, single-context,
+token-based JSON kubeconfig for the declared HTTPS origin, sanitizes it and
+stores it as `kube/agents-dev.config` in that feature's private auth store.
+`aws_sso_cache` copies only cache entries matching the preset's `aws_sso`
+portal into the feature auth store:
+
+```json
+{
+  "host_credentials": {
+    "feature_auth": [
+      {
+        "kind": "kubeconfig",
+        "feature": "team-tools",
+        "path": "~/.kube/team-agent.config",
+        "origin": "https://api.example.org:6443"
+      },
+      {
+        "kind": "aws_sso_cache",
+        "feature": "team-tools"
+      }
+    ]
+  }
+}
+```
+
+Missing optional sources leave the feature's existing sandbox login untouched.
+Malformed, broad-permission, symlinked or foreign-owned sources fail closed.
+Feature-auth imports contain real credentials readable inside the sandbox; use
+them only for dedicated, least-privilege sessions.
+
 ### 3. Define the container feature
 
 `features/team-tools/spec.yaml` declares the feature and a non-secret environment

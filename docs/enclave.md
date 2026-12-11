@@ -166,8 +166,9 @@ Each source contains a JSON object or a non-empty list of preset objects, for ex
 ```
 
 The built-in `DEFAULT` is always applied first; external sources and objects
-are then merged in the given order. `allow_hosts`, `direct_hosts`
-and `direct_ports` are combined without duplicates; the last specified `upstream_proxy_env`,
+are then merged in the given order. `allow_hosts`, `direct_hosts`,
+`direct_ports` and both `host_credentials` lists are combined; host lists remove
+duplicates, while credential providers retain their declared order. The last specified `upstream_proxy_env`,
 `organization` (a descriptive string), `development_profile`, `host_ca_bundle`, `aws_sso` and
 `github_token_env` win. `extensions` merges by feature name; the last path wins.
 An empty proxy variable name disables the upstream proxy. Omitted fields preserve
@@ -285,6 +286,17 @@ into the named `*_TOKEN` or `*_PAT` variable, if not already set. The feature mu
 declare that variable as a gateway-managed credential; the launcher does not
 make it a container environment variable automatically. Never store token values
 in presets.
+
+`host_credentials` refreshes explicitly selected host logins before each session.
+Gateway providers can read private JSON login registries, one-token curl
+configuration or a named host `gh` account, but only into a variable declared
+`proxyManaged` by the selected feature. Feature-auth providers can sanitize a
+dedicated token kubeconfig or copy AWS SSO cache entries for the configured
+portal into that feature's private auth store. Missing sources preserve existing
+sandbox logins; malformed or broadly readable sources fail closed. These imports
+never run commands supplied by the preset. See
+[Validated host credential imports](development.md#2-define-the-preset) for the
+formats and examples.
 
 ### Reconfiguration
 
