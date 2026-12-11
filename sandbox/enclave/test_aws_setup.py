@@ -55,7 +55,7 @@ sso_start_url=https://other.awsapps.com/start
                               {'start_url': 'https://example.awsapps.com/start', 'region': 'eu-central-2', 'session': 'example'})
             self.assertIn('[profile example-read]', (Path(tmp) / 'enclave/tools/codex/jeap-aws-config').read_text())
 
-    def test_preset_session_name_is_available_and_used_by_imported_profiles(self):
+    def test_preset_session_is_available_but_imported_profiles_keep_their_cache_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             host_config = root / 'config'
@@ -73,5 +73,5 @@ sso_start_url=https://other.awsapps.com/start
             config = configparser.RawConfigParser()
             config.read(root / 'enclave/tools/codex/jeap-aws-config')
             self.assertEqual(config['sso-session nivel']['sso_region'], 'eu-central-2')
-            self.assertEqual(config['profile work']['sso_session'], 'nivel')
+            self.assertEqual(config['profile work']['sso_session'], 'corporate')
             self.assertEqual(config['profile work']['sso_role_name'], 'ReadOnly')

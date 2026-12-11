@@ -168,6 +168,94 @@ installation/cache locations and in-container paths such as `/opt/jeap-tools`
 remain part of the core. Team tools such as AWS CLI belong in the optional team
 feature, alongside the SSO and credential settings they need.
 
+An organization preset may also select validated host credential imports. These
+run before every session, without executing a preset-supplied command. Gateway
+imports must target a variable declared as `proxyManaged` by the named feature:
+
+```json
+{
+  "host_credentials": {
+    "gateway": [
+      {
+        "kind": "json_entry",
+        "feature": "team-tools",
+        "variable": "TEAM_API_TOKEN",
+        "path": "~/.config/team-api/logins.json",
+        "origin": "https://api.example.org"
+      }
+    ]
+  }
+}
+```
+
+`json_entry` selects one list entry whose `baseUrl` has the record's scheme,
+host and port, and reads `token` by default. Entries for other origins, including
+plain-HTTP, path-based or unparsable URLs and entries without `baseUrl`, are
+skipped without validation; a selected entry must be a plain HTTPS origin.
+Optional `token_field`, `user_field` and `encoding: "basic"` support clients
+whose private login registry stores HTTP Basic credentials. `json_map` selects
+an object by `entry`; `curlrc` accepts one Authorization Bearer header.
+`kind: "argocd"` resolves a JSON Argo CD CLI context referenced by its registry
+entry. `gh_account` obtains a token for the unique host `gh` account selected by
+`suffix` or `exclude_suffix`; its `origin` must be `https://github.com`, and only
+the fixed `gh auth` commands are executed. A missing or failing `gh`, no login or
+no matching account is skipped; several matching accounts, or a selected account
+whose token cannot be read, are errors.
+Explicit environment variables take precedence over imported values.
+
+Credentials that must be readable by a CLI rather than substituted by the
+gateway use `feature_auth`. `kubeconfig` accepts only a private, single-context,
+token-based JSON kubeconfig for the declared HTTPS origin, sanitizes it and
+stores it as `kube/agents-dev.config` in that feature's private auth store.
+`aws_sso_cache` copies only cache entries matching the preset's `aws_sso`
+portal into Enclave's native feature auth store at
+`${XDG_STATE_HOME:-~/.local/state}/enclave/features/NAME/auth` on Linux and
+requires `aws_sso` in the merged presets. Relative `XDG_STATE_HOME` values use
+the default home path, as in Enclave; the launcher's separate
+`jeap-agent-sandbox` state directory is not used for feature credentials. An
+existing entry is replaced only if it is missing or invalid, or if the host
+token expires later, so a newer login made inside the sandbox is kept.
+Imported profiles retain their original
+SSO session names so the copied cache filenames still match. To renew one of
+these sessions, use `aws sso login --profile PROFILE`; the preset's session
+alias remains available for separate sandbox logins:
+
+```json
+{
+  "host_credentials": {
+    "feature_auth": [
+      {
+        "kind": "kubeconfig",
+        "feature": "team-tools",
+        "path": "~/.kube/team-agent.config",
+        "origin": "https://api.example.org:6443"
+      },
+      {
+        "kind": "aws_sso_cache",
+        "feature": "team-tools"
+      }
+    ]
+  }
+}
+```
+
+Missing optional sources or entries in valid registries leave existing sandbox
+logins untouched. Empty JSON maps/lists are valid unconfigured registries;
+malformed registries, duplicate matching entries and invalid selected credentials
+are errors.
+Malformed, broad-permission, symlinked or foreign-owned sources fail closed.
+Destinations are written below Enclave's state directory
+(`$XDG_STATE_HOME/enclave`, default `~/.local/state/enclave`). Symlinks above
+that directory are resolved once; directories below it are opened without
+following symlinks. Writes use those pinned directories.
+Cache files whose host source disappeared are retained, because a sandbox login
+may have renewed their contents since the import. Removing a host cache entry
+therefore does not log the sandbox out; manage that session explicitly inside
+the sandbox. No import inventory is kept; a `.host-sso-imports.json` file left by
+an earlier version is ignored and left untouched.
+Feature-auth imports contain real credentials readable inside the sandbox; use
+them only for dedicated, least-privilege sessions.
+
 ### 3. Define the container feature
 
 `features/team-tools/spec.yaml` declares the feature and a non-secret environment

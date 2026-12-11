@@ -15,13 +15,14 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
 from network_setup import HERE, configure_build_proxy, configure_gateway
-from config_io import read_config, replace_tree, state_root, filter_root_toml_lines
+from config_io import read_config, replace_tree, state_root, enclave_state_root, filter_root_toml_lines
 from plugin_setup import import_plugins
 from aws_setup import configure_aws, validate_sso
 from preset_extensions import resolve_extensions, install_extensions
 from git_presets import git_source, read_git_preset, resolve_source, semver, notify_updates, offer_updates
 from workspace import create_workspace, export_changes
 from runtime import validate_runtime
+from host_credentials import prepare as prepare_host_credentials, validate as validate_host_credentials
 import foreground
 
 AGENTS = ("codex", "claude", "copilot", "opencode")
@@ -75,7 +76,8 @@ def load_presets(presets, saved_features=None, refresh_sources=()):
     """Merge network presets in order; host lists accumulate, scalars override."""
     presets = preset_sources(presets)
     refreshed = {preset_key(source) for source in refresh_sources}
-    settings = {"allow_hosts": [], "direct_hosts": [], "direct_ports": [], "extensions": {}}
+    settings = {"allow_hosts": [], "direct_hosts": [], "direct_ports": [], "extensions": {},
+                "host_credentials": {"gateway": [], "feature_auth": []}}
     for preset in presets:
         base = None
         try:
@@ -132,6 +134,10 @@ def load_presets(presets, saved_features=None, refresh_sources=()):
                             or not Path(value).expanduser().is_absolute()):
                         raise ValueError('host_ca_bundle must be an absolute host path or ~/ path')
                     settings[key] = value
+                elif key == "host_credentials":
+                    validate_host_credentials(value)
+                    for kind in ('gateway', 'feature_auth'):
+                        settings['host_credentials'][kind].extend(value.get(kind, []))
                 elif key == "upstream_proxy_env":
                     if not isinstance(value, str):
                         raise ValueError(f"upstream_proxy_env must be a string: {preset}")
@@ -140,6 +146,9 @@ def load_presets(presets, saved_features=None, refresh_sources=()):
                     raise ValueError(f"Unknown preset setting {key}: {preset}")
     if not set(settings["direct_hosts"]).issubset(settings["allow_hosts"]):
         raise ValueError("direct_hosts must be included in allow_hosts")
+    if not settings.get("aws_sso") and any(
+            record["kind"] == "aws_sso_cache" for record in settings["host_credentials"]["feature_auth"]):
+        raise ValueError("host_credentials aws_sso_cache imports require aws_sso in the merged presets")
     from network_setup import parse_direct_ports
     parse_direct_ports(settings["direct_ports"], settings["direct_hosts"])
     if settings["direct_ports"] and not settings.get("upstream_proxy_env"):
@@ -364,6 +373,7 @@ def prepare_agent(root, agent, env, settings):
         configure_aws(root, Path.home(), (agent,), settings["aws_sso"])
     if settings.get("github_token_env"):
         configure_service_credentials(env, settings["github_token_env"])
+    prepare_host_credentials(root, enclave_state_root(env), env, settings)
 
 
 def start_session(binary, agent, extra, env, settings, snapshot, instructions):

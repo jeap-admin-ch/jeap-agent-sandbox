@@ -166,8 +166,9 @@ Each source contains a JSON object or a non-empty list of preset objects, for ex
 ```
 
 The built-in `DEFAULT` is always applied first; external sources and objects
-are then merged in the given order. `allow_hosts`, `direct_hosts`
-and `direct_ports` are combined without duplicates; the last specified `upstream_proxy_env`,
+are then merged in the given order. `allow_hosts`, `direct_hosts`,
+`direct_ports` and both `host_credentials` lists are combined; host lists remove
+duplicates, while credential providers retain their declared order. The last specified `upstream_proxy_env`,
 `organization` (a descriptive string), `development_profile`, `host_ca_bundle`, `aws_sso` and
 `github_token_env` win. `extensions` merges by feature name; the last path wins.
 An empty proxy variable name disables the upstream proxy. Omitted fields preserve
@@ -278,13 +279,29 @@ original file, becomes the build secret and the read-only runtime mount. Files
 without certificates, such as private keys, are rejected. Missing explicit files
 fail instead of disabling TLS verification. Configure VM-specific paths in the external preset.
 
-`aws_sso` enables metadata-only import for the specified HTTPS portal; it does not
+`aws_sso` enables metadata-only import for the specified HTTPS portal; host SSO
+token caches are copied only when `host_credentials.feature_auth` selects
+`aws_sso_cache`. Imported profiles keep the host's `sso_session` name; renew
+their sandbox logins with `aws sso login --profile PROFILE`. It does not
 install AWS CLI or create an auth store. The selected feature supplies those.
 `github_token_env` enables fallback from host `gh auth token --hostname github.com`
 into the named `*_TOKEN` or `*_PAT` variable, if not already set. The feature must
 declare that variable as a gateway-managed credential; the launcher does not
 make it a container environment variable automatically. Never store token values
 in presets.
+
+`host_credentials` refreshes explicitly selected host logins before each session.
+Gateway providers can read private JSON login registries, one-token curl
+configuration or a named host `gh` account, but only into a variable declared
+`proxyManaged` by the selected feature. Feature-auth providers can sanitize a
+dedicated token kubeconfig or copy AWS SSO cache entries for the configured
+portal into that feature's private auth store. Missing sources, entries and
+`gh` accounts preserve existing sandbox logins, and registry entries for other
+origins are ignored; malformed or broadly readable sources and ambiguous or
+invalid selections fail closed. These imports
+never run commands supplied by the preset. See
+[Validated host credential imports](development.md#2-define-the-preset) for the
+formats and examples.
 
 ### Reconfiguration
 
