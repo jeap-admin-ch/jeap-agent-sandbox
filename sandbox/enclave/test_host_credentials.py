@@ -62,7 +62,7 @@ class HostCredentials(unittest.TestCase):
         import native
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
-            root, state = home / 'config', home / 'state'
+            root, state = home / 'config', home / 'state/enclave'
             self.feature(root, ['BITBUCKET_PAT', 'JIRA_PAT', 'CONFLUENCE_PAT'])
             path = self.private_json(home / 'registry.json', {
                 'bitbucket': {'baseUrl': 'https://bitbucket.example.org', 'token': 'fixture'}})
@@ -72,11 +72,51 @@ class HostCredentials(unittest.TestCase):
                 {'kind': 'json_map', 'feature': 'team', 'variable': product.upper() + '_PAT',
                  'entry': product, 'path': str(path), 'origin': f'https://{product}.example.org'}
                 for product in ('bitbucket', 'jira', 'confluence')]}}
-            env = {}
-            with patch.object(native, 'import_plugins'), patch.object(native, 'state_root', return_value=state):
+            env = {'HOME': str(home), 'XDG_STATE_HOME': str(home / 'state')}
+            with patch.object(native, 'import_plugins'):
                 native.prepare_agent(root, 'codex', env, settings)
-            self.assertEqual(env, {'BITBUCKET_PAT': 'fixture'})
+            self.assertEqual(env['BITBUCKET_PAT'], 'fixture')
+            self.assertNotIn('JIRA_PAT', env)
+            self.assertNotIn('CONFLUENCE_PAT', env)
             self.assertEqual(stored.read_bytes(), before)
+
+    def test_agent_imports_credentials_into_the_native_enclave_mount_source(self):
+        import native
+        for selected in (None, '', 'relative-state', 'absolute'):
+            with self.subTest(xdg=selected), tempfile.TemporaryDirectory() as temporary:
+                home = Path(temporary)
+                xdg = str(home / 'custom-state') if selected == 'absolute' else selected
+                env = {'HOME': str(home)}
+                if xdg is not None:
+                    env['XDG_STATE_HOME'] = xdg
+                # The exact pinned Enclave runtime maps StoreKindFeatureAuth to
+                # <absolute XDG_STATE_HOME or HOME/.local/state>/enclave/features/NAME/auth.
+                base = home / 'custom-state' if selected == 'absolute' else home / '.local/state'
+                native_auth = base / 'enclave/features/team/auth'
+                source = self.private_json(home / 'source-kubeconfig.json', {
+                    'current-context': 'selected',
+                    'contexts': [{'name': 'selected', 'context': {'cluster': 'cluster', 'user': 'user'}}],
+                    'clusters': [{'name': 'cluster', 'cluster': {'server': 'https://api.example.org'}}],
+                    'users': [{'name': 'user', 'user': {'token': 'kube-fixture'}}],
+                })
+                cache_name = hashlib.sha1(b'host-session').hexdigest() + '.json'
+                self.private_json(home / '.aws/sso/cache' / cache_name,
+                                  {'startUrl': 'https://login.example/start', 'accessToken': 'sso-fixture'})
+                settings = {
+                    'aws_sso': {'start_url': 'https://login.example/start', 'region': 'eu-west-1', 'session': 'team'},
+                    'host_credentials': {'feature_auth': [
+                        {'kind': 'kubeconfig', 'feature': 'team', 'path': str(source),
+                         'origin': 'https://api.example.org'},
+                        {'kind': 'aws_sso_cache', 'feature': 'team'},
+                    ]},
+                }
+                with patch.dict(os.environ, env, clear=True), patch.object(native, 'import_plugins'):
+                    native.prepare_agent(home / 'config', 'codex', env, settings)
+                kube = json.loads((native_auth / 'kube/agents-dev.config').read_text())
+                sso = json.loads((native_auth / 'sso/cache' / cache_name).read_text())
+                self.assertEqual(kube['users'][0]['user']['token'], 'kube-fixture')
+                self.assertEqual(sso['accessToken'], 'sso-fixture')
+                self.assertFalse((base / 'jeap-agent-sandbox/features').exists())
 
     def private_json(self, path, data):
         path.parent.mkdir(parents=True, exist_ok=True)

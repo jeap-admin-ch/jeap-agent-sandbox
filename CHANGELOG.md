@@ -18,6 +18,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   remain usable even when the preset uses a different session name.
 - Skip absent optional entries in valid credential registries while continuing
   to reject malformed, ambiguous or invalid entries.
+- Import feature credentials into Enclave's native auth store, honoring absolute
+  `XDG_STATE_HOME` overrides and keeping launcher session state separate.
 
 ## [0.3.0] - 2026-12-10
 

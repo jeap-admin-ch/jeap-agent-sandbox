@@ -202,7 +202,11 @@ gateway use `feature_auth`. `kubeconfig` accepts only a private, single-context,
 token-based JSON kubeconfig for the declared HTTPS origin, sanitizes it and
 stores it as `kube/agents-dev.config` in that feature's private auth store.
 `aws_sso_cache` copies only cache entries matching the preset's `aws_sso`
-portal into the feature auth store. Imported profiles retain their original
+portal into Enclave's native feature auth store at
+`${XDG_STATE_HOME:-~/.local/state}/enclave/features/NAME/auth` on Linux.
+Relative `XDG_STATE_HOME` values use the default home path, as in Enclave;
+the launcher's separate `jeap-agent-sandbox` state directory is not used for
+feature credentials. Imported profiles retain their original
 SSO session names so the copied cache filenames still match. To renew one of
 these sessions, use `aws sso login --profile PROFILE`; the preset's session
 alias remains available for separate sandbox logins:

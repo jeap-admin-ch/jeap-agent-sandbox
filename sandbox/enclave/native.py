@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
 from network_setup import HERE, configure_build_proxy, configure_gateway
-from config_io import read_config, replace_tree, state_root, filter_root_toml_lines
+from config_io import read_config, replace_tree, state_root, enclave_state_root, filter_root_toml_lines
 from plugin_setup import import_plugins
 from aws_setup import configure_aws, validate_sso
 from preset_extensions import resolve_extensions, install_extensions
@@ -370,7 +370,7 @@ def prepare_agent(root, agent, env, settings):
         configure_aws(root, Path.home(), (agent,), settings["aws_sso"])
     if settings.get("github_token_env"):
         configure_service_credentials(env, settings["github_token_env"])
-    prepare_host_credentials(root, state_root(), env, settings)
+    prepare_host_credentials(root, enclave_state_root(env), env, settings)
 
 
 def start_session(binary, agent, extra, env, settings, snapshot, instructions):
