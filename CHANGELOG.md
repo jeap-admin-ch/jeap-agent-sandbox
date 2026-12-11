@@ -16,6 +16,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   directories, rejecting symlinked directories and invalid inventory paths.
 - Preserve imported AWS profile session names so their host token cache keys
   remain usable even when the preset uses a different session name.
+- Skip absent optional entries in valid credential registries while continuing
+  to reject malformed, ambiguous or invalid entries.
 
 ## [0.3.0] - 2026-12-10
 

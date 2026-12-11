@@ -119,7 +119,10 @@ def json_data(path):
     if content is None:
         return None
     try:
-        return json.loads(content)
+        data = json.loads(content)
+        if data is None:
+            raise ValueError()
+        return data
     except (UnicodeDecodeError, ValueError):
         raise ValueError(f'Credential source must contain valid JSON: {path}') from None
 
@@ -166,11 +169,9 @@ def json_entry(record):
         raise ValueError('JSON credential source must contain a list of entries')
     target = origin(record['origin'])
     try:
-        matches = [entry for entry in entries if isinstance(entry, dict)
-                   and origin(entry.get('baseUrl')) == target]
-        if len(matches) != 1:
-            raise ValueError()
-        entry = matches[0]
+        entry = optional_entry(entries, target)
+        if entry is None:
+            return None
         value = token(entry[record.get('token_field', 'token')])
         if record.get('encoding', 'plain') == 'basic':
             user = entry[record['user_field']]
@@ -188,6 +189,10 @@ def json_map(record):
     if data is None:
         return None
     try:
+        if not isinstance(data, dict):
+            raise ValueError()
+        if record['entry'] not in data:
+            return None
         entry = data[record['entry']]
         if origin(entry['baseUrl']) != origin(record['origin']):
             raise ValueError()
@@ -235,6 +240,16 @@ def gh_account(record, env):
         return None
 
 
+def optional_entry(entries, target):
+    """A missing selection is optional; malformed or ambiguous registries are not."""
+    if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
+        raise ValueError()
+    matches = [entry for entry in entries if origin(entry.get('baseUrl')) == target]
+    if len(matches) > 1:
+        raise ValueError()
+    return matches[0] if matches else None
+
+
 def unique(items, key, value):
     matches = [item for item in items if isinstance(item, dict) and item.get(key) == value]
     if len(matches) != 1:
@@ -249,13 +264,9 @@ def argocd_token(record):
         return None
     target = origin(record['origin'])
     try:
-        if not isinstance(entries, list):
-            raise ValueError()
-        matches = [entry for entry in entries if isinstance(entry, dict)
-                   and origin(entry.get('baseUrl')) == target]
-        if len(matches) != 1:
-            raise ValueError()
-        entry = matches[0]
+        entry = optional_entry(entries, target)
+        if entry is None:
+            return None
         if 'token' in entry:
             return token(entry['token'])
         context_name = entry['cliContext']

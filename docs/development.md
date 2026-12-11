@@ -226,7 +226,10 @@ alias remains available for separate sandbox logins:
 }
 ```
 
-Missing optional sources leave the feature's existing sandbox login untouched.
+Missing optional sources or entries in valid registries leave existing sandbox
+logins untouched. Empty JSON maps/lists are valid unconfigured registries;
+malformed registries, duplicate matching entries and invalid selected credentials
+are errors.
 Malformed, broad-permission, symlinked or foreign-owned sources fail closed.
 Destination directories are opened without following symlinks. Writes and stale
 cache cleanup use those pinned directories, and inventory entries must be cache

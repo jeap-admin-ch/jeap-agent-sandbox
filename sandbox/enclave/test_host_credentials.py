@@ -14,6 +14,70 @@ from aws_setup import configure_aws
 
 
 class HostCredentials(unittest.TestCase):
+    def test_missing_optional_registry_selections_are_skipped(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'registry.json'
+            record = {'path': str(path), 'entry': 'jira', 'origin': 'https://api.example.org'}
+            for data in ({}, {'bitbucket': {'baseUrl': 'https://other.example.org', 'token': 'fixture'}}):
+                with self.subTest(data=data):
+                    self.private_json(path, data)
+                    self.assertIsNone(credentials.json_map(record))
+            for resolver in (credentials.json_entry, credentials.argocd_token):
+                for data in ([], [{'baseUrl': 'https://other.example.org', 'token': 'fixture'}]):
+                    with self.subTest(resolver=resolver.__name__, data=data):
+                        self.private_json(path, data)
+                        self.assertIsNone(resolver(record))
+
+    def test_present_invalid_map_entries_still_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'registry.json'
+            record = {'path': str(path), 'entry': 'jira', 'origin': 'https://api.example.org'}
+            invalid = [None, [], 'invalid', {'jira': None}, {'jira': {}},
+                       {'jira': {'baseUrl': 'https://other.example.org', 'token': 'fixture'}},
+                       {'jira': {'baseUrl': record['origin'], 'token': 'invalid token'}},
+                       {'jira': {'baseUrl': record['origin'], 'token': ''}}]
+            for data in invalid:
+                with self.subTest(data=data):
+                    self.private_json(path, data)
+                    with self.assertRaises(ValueError):
+                        credentials.json_map(record)
+
+    def test_malformed_ambiguous_or_invalid_list_entries_still_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'registry.json'
+            record = {'path': str(path), 'origin': 'https://api.example.org'}
+            valid = {'baseUrl': record['origin'], 'token': 'fixture'}
+            invalid = [None, {}, 'invalid', [42], [{}], [valid, valid],
+                       [{'baseUrl': record['origin'], 'token': ''}],
+                       [{'baseUrl': record['origin'], 'token': 'invalid token'}],
+                       [{'baseUrl': 'http://other.example.org', 'token': 'fixture'}]]
+            for resolver in (credentials.json_entry, credentials.argocd_token):
+                for data in invalid:
+                    with self.subTest(resolver=resolver.__name__, data=data):
+                        self.private_json(path, data)
+                        with self.assertRaises(ValueError):
+                            resolver(record)
+
+    def test_agent_preparation_accepts_partial_credentials_and_preserves_existing_logins(self):
+        import native
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            root, state = home / 'config', home / 'state'
+            self.feature(root, ['BITBUCKET_PAT', 'JIRA_PAT', 'CONFLUENCE_PAT'])
+            path = self.private_json(home / 'registry.json', {
+                'bitbucket': {'baseUrl': 'https://bitbucket.example.org', 'token': 'fixture'}})
+            stored = self.private_json(state / 'features/team/auth/existing.json', {'login': 'keep'})
+            before = stored.read_bytes()
+            settings = {'host_credentials': {'gateway': [
+                {'kind': 'json_map', 'feature': 'team', 'variable': product.upper() + '_PAT',
+                 'entry': product, 'path': str(path), 'origin': f'https://{product}.example.org'}
+                for product in ('bitbucket', 'jira', 'confluence')]}}
+            env = {}
+            with patch.object(native, 'import_plugins'), patch.object(native, 'state_root', return_value=state):
+                native.prepare_agent(root, 'codex', env, settings)
+            self.assertEqual(env, {'BITBUCKET_PAT': 'fixture'})
+            self.assertEqual(stored.read_bytes(), before)
+
     def private_json(self, path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data))
