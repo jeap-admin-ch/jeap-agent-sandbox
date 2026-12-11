@@ -146,6 +146,9 @@ def load_presets(presets, saved_features=None, refresh_sources=()):
                     raise ValueError(f"Unknown preset setting {key}: {preset}")
     if not set(settings["direct_hosts"]).issubset(settings["allow_hosts"]):
         raise ValueError("direct_hosts must be included in allow_hosts")
+    if not settings.get("aws_sso") and any(
+            record["kind"] == "aws_sso_cache" for record in settings["host_credentials"]["feature_auth"]):
+        raise ValueError("host_credentials aws_sso_cache imports require aws_sso in the merged presets")
     from network_setup import parse_direct_ports
     parse_direct_ports(settings["direct_ports"], settings["direct_hosts"])
     if settings["direct_ports"] and not settings.get("upstream_proxy_env"):

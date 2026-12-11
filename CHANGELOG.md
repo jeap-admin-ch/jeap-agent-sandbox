@@ -12,14 +12,23 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Allow external presets to refresh validated gateway tokens, dedicated
   kubeconfigs and matching AWS SSO cache entries from the host before each
   session, without executing preset-provided commands or mounting host homes.
-- Confine credential writes and stale AWS cache cleanup to safely opened auth
-  directories, rejecting symlinked directories and invalid inventory paths.
+- Confine credential writes and stale AWS cache cleanup to safely opened
+  directories in Enclave's feature auth store, rejecting symlinks inside the
+  store and invalid inventory paths. Imported AWS SSO cache entries never replace
+  a valid sandbox login that expires no earlier; `aws_sso_cache` requires `aws_sso`.
 - Preserve imported AWS profile session names so their host token cache keys
   remain usable even when the preset uses a different session name.
 - Skip absent optional entries in valid credential registries while continuing
   to reject malformed, ambiguous or invalid entries.
 - Import feature credentials into Enclave's native auth store, honoring absolute
   `XDG_STATE_HOME` overrides and keeping launcher session state separate.
+
+### Changed
+
+- Imported AWS profiles now keep the host's `sso_session` name instead of being
+  rewritten to the preset's session name. Existing sandbox SSO logins made under
+  the preset's session name no longer match these profiles; renew them with
+  `aws sso login --profile PROFILE`.
 
 ## [0.3.0] - 2026-12-10
 

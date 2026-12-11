@@ -118,6 +118,18 @@ class HostCredentials(unittest.TestCase):
                 self.assertEqual(sso['accessToken'], 'sso-fixture')
                 self.assertFalse((base / 'jeap-agent-sandbox/features').exists())
 
+    def kubeconfig_data(self):
+        return {
+            'apiVersion': 'v1', 'kind': 'Config', 'current-context': 'selected',
+            'contexts': [{'name': 'selected', 'context': {
+                'cluster': 'cluster', 'user': 'user', 'namespace': 'team'}}],
+            'clusters': [{'name': 'cluster', 'cluster': {
+                'server': 'https://api.example.org:6443',
+                'certificate-authority-data': 'fixture'}}],
+            'users': [{'name': 'user', 'user': {'token': 'kube-token'}}],
+            'preferences': {'unrelated': 'discarded'},
+        }
+
     def private_json(self, path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data))
@@ -201,16 +213,7 @@ class HostCredentials(unittest.TestCase):
     def test_kubeconfig_is_sanitized_into_feature_auth(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            source = self.private_json(root / 'kubeconfig', {
-                'apiVersion': 'v1', 'kind': 'Config', 'current-context': 'selected',
-                'contexts': [{'name': 'selected', 'context': {
-                    'cluster': 'cluster', 'user': 'user', 'namespace': 'team'}}],
-                'clusters': [{'name': 'cluster', 'cluster': {
-                    'server': 'https://api.example.org:6443',
-                    'certificate-authority-data': 'fixture'}}],
-                'users': [{'name': 'user', 'user': {'token': 'kube-token'}}],
-                'preferences': {'unrelated': 'discarded'},
-            })
+            source = self.private_json(root / 'kubeconfig', self.kubeconfig_data())
             settings = {'host_credentials': {'gateway': [], 'feature_auth': [{
                 'kind': 'kubeconfig', 'feature': 'team', 'path': str(source),
                 'origin': 'https://api.example.org:6443'}]}}
@@ -243,6 +246,85 @@ class HostCredentials(unittest.TestCase):
             self.assertFalse((target / ('b' * 40 + '.json')).exists())
             self.assertNotIn('one', (target.parent / '.host-sso-imports.json').read_text())
 
+    def test_aws_import_keeps_newer_sandbox_logins_and_replaces_older_or_invalid_entries(self):
+        url = 'https://login.example/start'
+        host = {'startUrl': url, 'accessToken': 'host', 'expiresAt': '2026-12-11T12:00:00Z'}
+        cases = {
+            'newer': ({'startUrl': url, 'accessToken': 'sandbox', 'expiresAt': '2026-12-11T13:00:00Z'}, 'sandbox'),
+            'equal': ({'startUrl': url, 'accessToken': 'sandbox', 'expiresAt': '2026-12-11T12:00:00UTC'}, 'sandbox'),
+            'older': ({'startUrl': url, 'accessToken': 'sandbox', 'expiresAt': '2026-12-11T11:00:00Z'}, 'host'),
+            'no expiry': ({'startUrl': url, 'accessToken': 'sandbox'}, 'host'),
+            'invalid': ('{invalid', 'host'),
+        }
+        for case, (existing, expected) in cases.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                home = Path(temporary)
+                name = 'a' * 40 + '.json'
+                self.private_json(home / '.aws/sso/cache' / name, host)
+                destination = home / 'auth/sso/cache'
+                target = destination / name
+                if isinstance(existing, str):
+                    target.parent.mkdir(parents=True)
+                    target.write_text(existing)
+                else:
+                    self.private_json(target, existing)
+                with patch.object(Path, 'home', return_value=home):
+                    credentials.import_aws_cache(destination, url, home)
+                self.assertEqual(json.loads(target.read_text())['accessToken'], expected)
+                inventory = json.loads((destination.parent / '.host-sso-imports.json').read_text())
+                self.assertEqual(inventory, [name] if expected == 'host' else [])
+
+    def test_aws_import_replaces_symlinked_cache_entry_without_reading_its_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            url = 'https://login.example/start'
+            name = 'a' * 40 + '.json'
+            self.private_json(home / '.aws/sso/cache' / name,
+                              {'startUrl': url, 'accessToken': 'host', 'expiresAt': '2026-12-11T12:00:00Z'})
+            victim = self.private_json(home / 'victim.json',
+                                       {'startUrl': url, 'accessToken': 'victim', 'expiresAt': '2099-01-01T00:00:00Z'})
+            destination = home / 'auth/sso/cache'
+            destination.mkdir(parents=True)
+            (destination / name).symlink_to(victim)
+            with patch.object(Path, 'home', return_value=home):
+                credentials.import_aws_cache(destination, url, home)
+            self.assertFalse((destination / name).is_symlink())
+            self.assertEqual(json.loads((destination / name).read_text())['accessToken'], 'host')
+            self.assertEqual(json.loads(victim.read_text())['accessToken'], 'victim')
+
+    def test_aws_sso_cache_requires_aws_sso_settings(self):
+        settings = {'host_credentials': {'gateway': [], 'feature_auth': [
+            {'kind': 'aws_sso_cache', 'feature': 'team'}]}}
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaisesRegex(ValueError, 'requires aws_sso'):
+                credentials.prepare(Path(temporary), Path(temporary) / 'state', {}, settings)
+
+    def test_symlinked_state_base_is_followed_but_links_inside_the_store_are_not(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'var/home').mkdir(parents=True)
+            (root / 'home').symlink_to('var/home', target_is_directory=True)
+            state = root / 'home/user/.local/state/enclave'
+            credentials.atomic_write(state / 'features/team/auth/kube/config', b'fixture', state)
+            self.assertEqual(
+                (root / 'var/home/user/.local/state/enclave/features/team/auth/kube/config').read_bytes(),
+                b'fixture')
+            outside = root / 'outside'
+            outside.mkdir()
+            (state / 'features/other').symlink_to(outside, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'credential destination'):
+                credentials.atomic_write(state / 'features/other/auth/token', b'fixture', state)
+            self.assertEqual(list(outside.iterdir()), [])
+
+    def test_destination_outside_base_or_inaccessible_base_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with self.assertRaisesRegex(ValueError, 'must be below'):
+                credentials.atomic_write(root / 'other/token', b'fixture', root / 'state')
+            (root / 'file').write_text('')
+            with self.assertRaisesRegex(ValueError, 'credential destination'):
+                credentials.atomic_write(root / 'file/state/token', b'fixture', root / 'file/state')
+
     def test_sources_must_be_private_regular_files(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / 'token.json'
@@ -265,7 +347,7 @@ class HostCredentials(unittest.TestCase):
                 self.private_json(destination.parent / '.host-sso-imports.json', [entry])
                 with patch.object(Path, 'home', return_value=home), \
                         self.assertRaisesRegex(ValueError, 'inventory'):
-                    credentials.import_aws_cache(destination, 'https://login.example/start')
+                    credentials.import_aws_cache(destination, 'https://login.example/start', home)
                 self.assertEqual(victim.read_text(), 'untouched')
                 self.assertEqual(list(destination.iterdir()), [])
 
@@ -279,7 +361,7 @@ class HostCredentials(unittest.TestCase):
                 link.parent.mkdir(parents=True)
                 link.symlink_to(outside, target_is_directory=True)
                 with self.assertRaisesRegex(ValueError, 'credential destination'):
-                    credentials.atomic_write(home / 'auth' / relative / 'token', b'fixture')
+                    credentials.atomic_write(home / 'auth' / relative / 'token', b'fixture', home)
                 self.assertEqual(list(outside.iterdir()), [])
 
     def test_open_directory_remains_pinned_if_path_is_replaced_by_symlink(self):
@@ -287,7 +369,7 @@ class HostCredentials(unittest.TestCase):
             root = Path(temporary)
             directory, moved, outside = root / 'auth/kube', root / 'auth/moved', root / 'outside'
             outside.mkdir()
-            with credentials.private_directory(directory) as descriptor:
+            with credentials.private_directory(directory, root) as descriptor:
                 directory.rename(moved)
                 directory.symlink_to(outside, target_is_directory=True)
                 credentials.atomic_write_at(descriptor, 'config', b'fixture')
@@ -301,7 +383,7 @@ class HostCredentials(unittest.TestCase):
             victim.write_text('untouched')
             target = root / 'token'
             target.symlink_to(victim)
-            credentials.atomic_write(target, b'fixture')
+            credentials.atomic_write(target, b'fixture', root)
             self.assertEqual(victim.read_text(), 'untouched')
             self.assertFalse(target.is_symlink())
             self.assertEqual(target.read_bytes(), b'fixture')
@@ -320,11 +402,11 @@ class HostCredentials(unittest.TestCase):
             inventory.symlink_to(foreign)
             with patch.object(Path, 'home', return_value=home):
                 with self.assertRaises(ValueError):
-                    credentials.import_aws_cache(destination, 'https://login.example/start')
+                    credentials.import_aws_cache(destination, 'https://login.example/start', home)
                 self.assertTrue((destination / stale).exists())
                 inventory.unlink()
                 self.private_json(inventory, [stale])
-                credentials.import_aws_cache(destination, 'https://login.example/start')
+                credentials.import_aws_cache(destination, 'https://login.example/start', home)
             self.assertFalse((destination / stale).exists())
             self.assertTrue((destination / current).exists())
 
@@ -344,7 +426,7 @@ class HostCredentials(unittest.TestCase):
             settings = {'start_url': 'https://login.example/start', 'region': 'eu-west-1', 'session': 'team'}
             with patch.dict(os.environ, AWS_CONFIG_FILE=str(config_file)), patch.object(Path, 'home', return_value=home):
                 configure_aws(home / 'config', home, ('codex',), settings)
-                credentials.import_aws_cache(home / 'auth/sso/cache', settings['start_url'])
+                credentials.import_aws_cache(home / 'auth/sso/cache', settings['start_url'], home)
             imported = configparser.RawConfigParser()
             imported.read(home / 'config/tools/codex/jeap-aws-config')
             for profile in ('corporate', 'other-session'):

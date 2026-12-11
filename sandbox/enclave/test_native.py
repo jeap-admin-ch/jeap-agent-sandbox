@@ -112,7 +112,8 @@ class NativeSetup(unittest.TestCase):
                    {'aws_sso': {'start_url': 'http://example.test'}},
                    {'github_token_env': 'PATH'}, {'extensions': []},
                    {'host_credentials': {'gateway': {}}},
-                   {'host_credentials': {'feature_auth': [{'kind': 'file', 'feature': 'team'}]}}]
+                   {'host_credentials': {'feature_auth': [{'kind': 'file', 'feature': 'team'}]}},
+                   {'host_credentials': {'feature_auth': [{'kind': 'aws_sso_cache', 'feature': 'team'}]}}]
         with tempfile.TemporaryDirectory() as temporary:
             for data in invalid:
                 body = data if isinstance(data, str) else json.dumps(data)
@@ -124,6 +125,14 @@ class NativeSetup(unittest.TestCase):
             with patch.object(native, 'urlopen', side_effect=URLError('offline')):
                 with self.assertRaisesRegex(ValueError, 'Cannot load preset'):
                     native.load_presets('https://config.example/team.json')
+
+    def test_aws_sso_cache_import_accepts_aws_sso_from_any_merged_preset(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / 'cache.json'
+            cache.write_text(json.dumps({'host_credentials': {'feature_auth': [
+                {'kind': 'aws_sso_cache', 'feature': 'team'}]}}))
+            settings = native.load_presets([str(cache), self.preset])
+            self.assertEqual(settings['host_credentials']['feature_auth'][0]['kind'], 'aws_sso_cache')
 
     def test_url_presets_follow_only_https_redirects(self):
         from urllib.request import Request

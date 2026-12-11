@@ -279,7 +279,10 @@ original file, becomes the build secret and the read-only runtime mount. Files
 without certificates, such as private keys, are rejected. Missing explicit files
 fail instead of disabling TLS verification. Configure VM-specific paths in the external preset.
 
-`aws_sso` enables metadata-only import for the specified HTTPS portal; it does not
+`aws_sso` enables metadata-only import for the specified HTTPS portal; host SSO
+token caches are copied only when `host_credentials.feature_auth` selects
+`aws_sso_cache`. Imported profiles keep the host's `sso_session` name; renew
+their sandbox logins with `aws sso login --profile PROFILE`. It does not
 install AWS CLI or create an auth store. The selected feature supplies those.
 `github_token_env` enables fallback from host `gh auth token --hostname github.com`
 into the named `*_TOKEN` or `*_PAT` variable, if not already set. The feature must

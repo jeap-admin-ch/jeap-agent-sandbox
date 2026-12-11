@@ -206,7 +206,10 @@ explicitly filters the listed keys.
 ### 4.6 AWS metadata and working copy
 
 When `aws_sso` is configured, `jeap-aws-config` is regenerated for the selected
-agent. Host `~/.aws/credentials` and host SSO token caches are not copied.
+agent. Host `~/.aws/credentials` is not copied. Host SSO token caches are copied
+only when `host_credentials.feature_auth` selects `aws_sso_cache` (section 5).
+Imported profiles keep the host's `sso_session` name; renew their sandbox
+logins with `aws sso login --profile PROFILE`.
 
 Snapshot code: [`workspace.py`](../sandbox/enclave/workspace.py).
 
@@ -267,7 +270,8 @@ When a preset selects `host_credentials.feature_auth`, the launcher may update
 validated files below `STATE/features/NAME/auth/` before startup: the sanitized
 single-context kubeconfig at `kube/agents-dev.config`, matching AWS SSO entries
 at `sso/cache/<sha1>.json`, and the non-secret import inventory next to that
-cache. It never copies an arbitrary host directory. Gateway imports remain in
+cache. An existing SSO entry is replaced only if it is missing or invalid, or if
+the host token expires later. It never copies an arbitrary host directory. Gateway imports remain in
 the Enclave process environment and native secret store rather than this auth
 directory.
 

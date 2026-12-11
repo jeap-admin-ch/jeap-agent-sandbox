@@ -1,6 +1,7 @@
 """Validated host credential imports selected by an external preset."""
 import base64
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -288,14 +289,22 @@ def argocd_token(record):
 
 
 @contextmanager
-def private_directory(path):
-    """Pin each directory without following links, including during concurrent changes."""
-    path = path.absolute()
-    if '..' in path.parts:
-        raise ValueError('Credential destination must not contain parent traversal')
-    descriptor = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def private_directory(path, base):
+    """Pin each directory below the trusted base without following links, even during concurrent changes."""
+    path, base = Path(path).absolute(), Path(base).absolute()
     try:
-        for part in path.parts[1:]:
+        relative = path.relative_to(base)
+    except ValueError:
+        raise ValueError(f'Credential destination must be below {base}') from None
+    if '..' in relative.parts:
+        raise ValueError('Credential destination must not contain parent traversal')
+    descriptor = None
+    try:
+        # The base may legitimately be reached through symlinks (e.g. /home -> var/home).
+        trusted = os.path.realpath(base)
+        os.makedirs(trusted, mode=0o700, exist_ok=True)
+        descriptor = os.open(trusted, os.O_RDONLY | os.O_DIRECTORY)
+        for part in relative.parts:
             try:
                 os.mkdir(part, mode=0o700, dir_fd=descriptor)
             except FileExistsError:
@@ -307,7 +316,8 @@ def private_directory(path):
     except OSError:
         raise ValueError(f'Unsafe or inaccessible credential destination: {path}') from None
     finally:
-        os.close(descriptor)
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def atomic_write_at(directory, name, content):
@@ -326,8 +336,8 @@ def atomic_write_at(directory, name, content):
             pass
 
 
-def atomic_write(path, content):
-    with private_directory(path.parent) as directory:
+def atomic_write(path, content, base):
+    with private_directory(path.parent, base) as directory:
         atomic_write_at(directory, path.name, content)
 
 
@@ -382,7 +392,37 @@ def kubeconfig(record):
         raise ValueError(f'Kubeconfig must contain one token context for {target} with verified TLS; contents withheld') from None
 
 
-def import_aws_cache(destination, start_url):
+def expiry(data):
+    try:
+        value = data['expiresAt']
+        for suffix in ('Z', 'UTC'):
+            if value.endswith(suffix):
+                value = value[:-len(suffix)] + '+00:00'
+        parsed = datetime.fromisoformat(value)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+
+
+def cached_entry(directory, name):
+    """Read an existing cache entry without following links; invalid entries count as absent."""
+    try:
+        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    except OSError:
+        return None, None
+    try:
+        with os.fdopen(descriptor, 'rb') as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
+                return None, None
+            content = source.read(MAX_FILE + 1)
+        data = json.loads(content)
+        return content, expiry(data) if isinstance(data, dict) else None
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None, None
+
+
+def import_aws_cache(destination, start_url, base):
     source = Path.home() / '.aws/sso/cache'
     if not source.is_dir() or source.is_symlink():
         return
@@ -395,10 +435,11 @@ def import_aws_cache(destination, start_url):
         cached = urlsplit(data.get('startUrl', '')) if isinstance(data, dict) else None
         if (cached and (cached.scheme, cached.netloc, cached.path.rstrip('/'))
                 == (expected.scheme, expected.netloc, expected.path.rstrip('/'))):
-            imported[path.name] = (json.dumps(data, indent=2) + '\n').encode()
+            imported[path.name] = ((json.dumps(data, indent=2) + '\n').encode(), expiry(data))
     if not imported:
         return
-    with private_directory(destination.parent) as inventory_dir, private_directory(destination) as cache_dir:
+    with private_directory(destination.parent, base) as inventory_dir, \
+            private_directory(destination, base) as cache_dir:
         previous = import_inventory(inventory_dir)
         for name in previous:
             if name not in imported:
@@ -406,10 +447,17 @@ def import_aws_cache(destination, start_url):
                     os.unlink(name, dir_fd=cache_dir)
                 except FileNotFoundError:
                     pass
-        for name, content in imported.items():
-            atomic_write_at(cache_dir, name, content)
+        owned = []
+        for name, (content, expires) in imported.items():
+            existing, existing_expires = cached_entry(cache_dir, name)
+            if existing == content:
+                owned.append(name)
+            elif existing_expires is None or (expires is not None and expires > existing_expires):
+                atomic_write_at(cache_dir, name, content)
+                owned.append(name)
+            # Otherwise a sandbox login (e.g. `aws sso login`) holds a token valid at least as long.
         atomic_write_at(inventory_dir, '.host-sso-imports.json',
-                        (json.dumps(sorted(imported), indent=2) + '\n').encode())
+                        (json.dumps(sorted(owned), indent=2) + '\n').encode())
 
 
 def prepare(root, state, env, settings):
@@ -435,6 +483,8 @@ def prepare(root, state, env, settings):
         if record['kind'] == 'kubeconfig':
             content = kubeconfig(record)
             if content:
-                atomic_write(destination / 'kube/agents-dev.config', content)
-        elif settings.get('aws_sso'):
-            import_aws_cache(destination / 'sso/cache', settings['aws_sso']['start_url'])
+                atomic_write(destination / 'kube/agents-dev.config', content, state)
+        else:
+            if not settings.get('aws_sso'):
+                raise ValueError('aws_sso_cache import requires aws_sso settings')
+            import_aws_cache(destination / 'sso/cache', settings['aws_sso']['start_url'], state)
