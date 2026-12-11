@@ -389,7 +389,7 @@ class HostCredentials(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b'fixture')
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
-    def test_inventory_symlink_is_rejected_and_stale_cache_files_are_removed(self):
+    def test_inventory_symlink_is_rejected_and_missing_host_entries_are_only_forgotten(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
             destination = home / 'auth/sso/cache'
@@ -407,8 +407,35 @@ class HostCredentials(unittest.TestCase):
                 inventory.unlink()
                 self.private_json(inventory, [stale])
                 credentials.import_aws_cache(destination, 'https://login.example/start', home)
-            self.assertFalse((destination / stale).exists())
+            self.assertTrue((destination / stale).exists())
             self.assertTrue((destination / current).exists())
+            self.assertEqual(json.loads(inventory.read_text()), [current])
+
+    def test_removed_host_entry_does_not_delete_a_renewed_sandbox_login(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            source, destination = home / '.aws/sso/cache', home / 'auth/sso/cache'
+            first, second = 'a' * 40 + '.json', 'b' * 40 + '.json'
+            url = 'https://login.example/start'
+            for name in (first, second):
+                self.private_json(source / name,
+                                  {'startUrl': url, 'accessToken': 'host-fixture',
+                                   'expiresAt': '2030-01-01T12:00:00Z'})
+            with patch.object(Path, 'home', return_value=home):
+                credentials.import_aws_cache(destination, url, home)
+                renewed = {'startUrl': url, 'accessToken': 'renewed-sandbox-fixture',
+                           'expiresAt': '2030-01-01T18:00:00Z'}
+                self.private_json(destination / first, renewed)
+                (source / first).unlink()
+                credentials.import_aws_cache(destination, url, home)
+                self.assertEqual(json.loads((destination / first).read_text()), renewed)
+                self.assertTrue((destination / second).is_file())
+                self.assertEqual(json.loads((destination.parent / '.host-sso-imports.json').read_text()), [second])
+                # Subsequent starts and a completely empty host cache also keep the login.
+                credentials.import_aws_cache(destination, url, home)
+                (source / second).unlink()
+                credentials.import_aws_cache(destination, url, home)
+                self.assertEqual(json.loads((destination / first).read_text()), renewed)
 
     def test_imported_profiles_resolve_cache_for_distinct_host_session_names(self):
         with tempfile.TemporaryDirectory() as temporary:

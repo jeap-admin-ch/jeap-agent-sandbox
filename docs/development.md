@@ -241,9 +241,13 @@ Malformed, broad-permission, symlinked or foreign-owned sources fail closed.
 Destinations are written below Enclave's state directory
 (`$XDG_STATE_HOME/enclave`, default `~/.local/state/enclave`). Symlinks above
 that directory are resolved once; directories below it are opened without
-following symlinks. Writes and stale
-cache cleanup use those pinned directories, and inventory entries must be cache
+following symlinks. Writes use those pinned directories, and inventory entries must be cache
 basenames consisting of 40 lowercase hexadecimal characters followed by `.json`.
+Cache files whose host source disappeared are retained: a filename in the import
+inventory does not prove that a sandbox login has not renewed its contents.
+Removing a host cache entry therefore does not log the sandbox out; manage that
+session explicitly inside the sandbox. A subsequent import drops absent names
+from its inventory when it imports other matching host entries.
 Feature-auth imports contain real credentials readable inside the sandbox; use
 them only for dedicated, least-privilege sessions.
 

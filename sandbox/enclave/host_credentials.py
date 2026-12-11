@@ -440,13 +440,11 @@ def import_aws_cache(destination, start_url, base):
         return
     with private_directory(destination.parent, base) as inventory_dir, \
             private_directory(destination, base) as cache_dir:
-        previous = import_inventory(inventory_dir)
-        for name in previous:
-            if name not in imported:
-                try:
-                    os.unlink(name, dir_fd=cache_dir)
-                except FileNotFoundError:
-                    pass
+        import_inventory(inventory_dir)  # Validate existing metadata before replacing it.
+        # A filename does not prove that its contents are still ours: a sandbox
+        # login may have refreshed it since the previous import. Never delete
+        # cached sessions just because their host source disappeared. The new
+        # inventory below drops those names without touching the login files.
         owned = []
         for name, (content, expires) in imported.items():
             existing, existing_expires = cached_entry(cache_dir, name)
