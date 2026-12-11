@@ -295,8 +295,10 @@ Gateway providers can read private JSON login registries, one-token curl
 configuration or a named host `gh` account, but only into a variable declared
 `proxyManaged` by the selected feature. Feature-auth providers can sanitize a
 dedicated token kubeconfig or copy AWS SSO cache entries for the configured
-portal into that feature's private auth store. Missing sources preserve existing
-sandbox logins; malformed or broadly readable sources fail closed. These imports
+portal into that feature's private auth store. Missing sources, entries and
+`gh` accounts preserve existing sandbox logins, and registry entries for other
+origins are ignored; malformed or broadly readable sources and ambiguous or
+invalid selections fail closed. These imports
 never run commands supplied by the preset. See
 [Validated host credential imports](development.md#2-define-the-preset) for the
 formats and examples.

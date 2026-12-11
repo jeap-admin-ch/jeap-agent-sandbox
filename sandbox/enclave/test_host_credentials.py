@@ -47,16 +47,34 @@ class HostCredentials(unittest.TestCase):
             path = Path(temporary) / 'registry.json'
             record = {'path': str(path), 'origin': 'https://api.example.org'}
             valid = {'baseUrl': record['origin'], 'token': 'fixture'}
-            invalid = [None, {}, 'invalid', [42], [{}], [valid, valid],
+            invalid = [None, {}, 'invalid', [42], [valid, valid],
                        [{'baseUrl': record['origin'], 'token': ''}],
                        [{'baseUrl': record['origin'], 'token': 'invalid token'}],
-                       [{'baseUrl': 'http://other.example.org', 'token': 'fixture'}]]
+                       [{'baseUrl': 'https://api.example.org/jenkins', 'token': 'fixture'}],
+                       [{'baseUrl': 'https://user@api.example.org', 'token': 'fixture'}],
+                       [valid, {'baseUrl': 'https://API.example.org:443/', 'token': 'fixture'}]]
             for resolver in (credentials.json_entry, credentials.argocd_token):
                 for data in invalid:
                     with self.subTest(resolver=resolver.__name__, data=data):
                         self.private_json(path, data)
                         with self.assertRaises(ValueError):
                             resolver(record)
+
+    def test_unrelated_list_entries_are_skipped_without_validation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'registry.json'
+            record = {'path': str(path), 'origin': 'https://api.example.org'}
+            unrelated = [{'baseUrl': 'https://ci.example.org/jenkins', 'token': 'other'},
+                         {'baseUrl': 'http://api.example.org', 'token': 'other'},
+                         {'baseUrl': 'https://api.example.org:8443', 'token': 'other'},
+                         {'baseUrl': 'https://api.example.org:invalid', 'token': 'other'},
+                         {'baseUrl': 42}, {'token': 'other'}, {}]
+            for resolver in (credentials.json_entry, credentials.argocd_token):
+                with self.subTest(resolver=resolver.__name__):
+                    self.private_json(path, unrelated + [{'baseUrl': 'https://api.example.org/', 'token': 'fixture'}])
+                    self.assertEqual(resolver(record), 'fixture')
+                    self.private_json(path, unrelated)
+                    self.assertIsNone(resolver(record))
 
     def test_agent_preparation_accepts_partial_credentials_and_preserves_existing_logins(self):
         import native
@@ -210,6 +228,40 @@ class HostCredentials(unittest.TestCase):
             self.assertEqual(env['CURL_TOKEN'], 'curl-token')
             self.assertEqual(env['GH_TOKEN'], 'github-token')
 
+    def gh_record(self, **selector):
+        return {'kind': 'gh_account', 'feature': 'team', 'variable': 'GH_TOKEN',
+                'origin': 'https://github.com', **selector}
+
+    def test_gh_account_selection_is_optional_but_must_be_unique_and_readable(self):
+        status = 'Logged in to github.com account alice_team\nLogged in to github.com account bob_team\n'
+        cases = {
+            'no match': ({'suffix': '_other'}, [subprocess.CompletedProcess([], 0, '', status)], None),
+            'not logged in': ({'suffix': '_team'}, [subprocess.CompletedProcess([], 1, '', 'not logged in')], None),
+            'gh fails': ({'suffix': '_team'}, [OSError()], None),
+            'ambiguous': ({'suffix': '_team'}, [subprocess.CompletedProcess([], 0, '', status)], 'Several'),
+            'ambiguous exclusion': ({'exclude_suffix': '_other'},
+                                    [subprocess.CompletedProcess([], 0, '', status)], 'Several'),
+            'token fails': ({'suffix': 'alice_team'}, [subprocess.CompletedProcess([], 0, '', status),
+                                                       subprocess.CompletedProcess([], 1, '', 'keyring')],
+                            'Cannot read'),
+        }
+        for case, (selector, calls, error) in cases.items():
+            with self.subTest(case=case), \
+                    patch.object(credentials.shutil, 'which', return_value='/usr/bin/gh'), \
+                    patch.object(credentials.subprocess, 'run', side_effect=calls):
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        credentials.gh_account(self.gh_record(**selector), {'PATH': '/usr/bin'})
+                else:
+                    self.assertIsNone(credentials.gh_account(self.gh_record(**selector), {'PATH': '/usr/bin'}))
+        with patch.object(credentials.shutil, 'which', return_value=None):
+            self.assertIsNone(credentials.gh_account(self.gh_record(suffix='_team'), {}))
+
+    def test_gh_account_origin_must_be_github(self):
+        credentials.validate({'gateway': [self.gh_record(suffix='_team')]})
+        with self.assertRaisesRegex(ValueError, 'https://github.com'):
+            credentials.validate({'gateway': [{**self.gh_record(suffix='_team'), 'origin': 'https://git.example.org'}]})
+
     def test_kubeconfig_is_sanitized_into_feature_auth(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -244,7 +296,7 @@ class HostCredentials(unittest.TestCase):
             target = state / 'features/team/auth/sso/cache'
             self.assertTrue((target / matching.name).is_file())
             self.assertFalse((target / ('b' * 40 + '.json')).exists())
-            self.assertNotIn('one', (target.parent / '.host-sso-imports.json').read_text())
+            self.assertEqual(sorted(path.name for path in target.parent.iterdir()), ['cache'])
 
     def test_aws_import_keeps_newer_sandbox_logins_and_replaces_older_or_invalid_entries(self):
         url = 'https://login.example/start'
@@ -271,8 +323,6 @@ class HostCredentials(unittest.TestCase):
                 with patch.object(Path, 'home', return_value=home):
                     credentials.import_aws_cache(destination, url, home)
                 self.assertEqual(json.loads(target.read_text())['accessToken'], expected)
-                inventory = json.loads((destination.parent / '.host-sso-imports.json').read_text())
-                self.assertEqual(inventory, [name] if expected == 'host' else [])
 
     def test_aws_import_replaces_symlinked_cache_entry_without_reading_its_target(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -333,24 +383,6 @@ class HostCredentials(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'private regular file'):
                 credentials.json_data(source)
 
-    def test_inventory_rejects_paths_outside_cache_before_mutation(self):
-        for malicious in ('../victim', '/tmp/victim', 'x.json', 42):
-            with self.subTest(entry=malicious), tempfile.TemporaryDirectory() as temporary:
-                home = Path(temporary)
-                self.private_json(home / '.aws/sso/cache' / ('a' * 40 + '.json'),
-                                  {'startUrl': 'https://login.example/start', 'accessToken': 'fixture'})
-                destination = home / 'auth/sso/cache'
-                destination.mkdir(parents=True)
-                victim = destination.parent / 'victim'
-                victim.write_text('untouched')
-                entry = str(victim) if malicious == '/tmp/victim' else malicious
-                self.private_json(destination.parent / '.host-sso-imports.json', [entry])
-                with patch.object(Path, 'home', return_value=home), \
-                        self.assertRaisesRegex(ValueError, 'inventory'):
-                    credentials.import_aws_cache(destination, 'https://login.example/start', home)
-                self.assertEqual(victim.read_text(), 'untouched')
-                self.assertEqual(list(destination.iterdir()), [])
-
     def test_import_rejects_symlinked_auth_directories(self):
         for relative in ('kube', 'sso', 'sso/cache'):
             with self.subTest(relative=relative), tempfile.TemporaryDirectory() as temporary:
@@ -389,27 +421,28 @@ class HostCredentials(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b'fixture')
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
-    def test_inventory_symlink_is_rejected_and_missing_host_entries_are_only_forgotten(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            home = Path(temporary)
-            destination = home / 'auth/sso/cache'
-            current, stale = 'a' * 40 + '.json', 'b' * 40 + '.json'
-            self.private_json(home / '.aws/sso/cache' / current,
-                              {'startUrl': 'https://login.example/start', 'accessToken': 'fixture'})
-            self.private_json(destination / stale, {})
-            inventory = destination.parent / '.host-sso-imports.json'
-            foreign = self.private_json(home / 'foreign', [stale])
-            inventory.symlink_to(foreign)
-            with patch.object(Path, 'home', return_value=home):
-                with self.assertRaises(ValueError):
+    def test_inventory_left_by_earlier_versions_is_ignored(self):
+        for leftover in ('invalid', 'symlink', 'broad'):
+            with self.subTest(leftover=leftover), tempfile.TemporaryDirectory() as temporary:
+                home = Path(temporary)
+                destination = home / 'auth/sso/cache'
+                name = 'a' * 40 + '.json'
+                self.private_json(home / '.aws/sso/cache' / name,
+                                  {'startUrl': 'https://login.example/start', 'accessToken': 'fixture'})
+                destination.mkdir(parents=True)
+                inventory = destination.parent / '.host-sso-imports.json'
+                foreign = self.private_json(home / 'foreign', ['../victim'])
+                if leftover == 'symlink':
+                    inventory.symlink_to(foreign)
+                else:
+                    inventory.write_text('{invalid' if leftover == 'invalid' else '[]')
+                    inventory.chmod(0o644)
+                before = inventory.read_bytes()
+                with patch.object(Path, 'home', return_value=home):
                     credentials.import_aws_cache(destination, 'https://login.example/start', home)
-                self.assertTrue((destination / stale).exists())
-                inventory.unlink()
-                self.private_json(inventory, [stale])
-                credentials.import_aws_cache(destination, 'https://login.example/start', home)
-            self.assertTrue((destination / stale).exists())
-            self.assertTrue((destination / current).exists())
-            self.assertEqual(json.loads(inventory.read_text()), [current])
+                self.assertEqual(json.loads((destination / name).read_text())['accessToken'], 'fixture')
+                self.assertEqual(inventory.read_bytes(), before)
+                self.assertEqual(json.loads(foreign.read_text()), ['../victim'])
 
     def test_removed_host_entry_does_not_delete_a_renewed_sandbox_login(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -430,7 +463,6 @@ class HostCredentials(unittest.TestCase):
                 credentials.import_aws_cache(destination, url, home)
                 self.assertEqual(json.loads((destination / first).read_text()), renewed)
                 self.assertTrue((destination / second).is_file())
-                self.assertEqual(json.loads((destination.parent / '.host-sso-imports.json').read_text()), [second])
                 # Subsequent starts and a completely empty host cache also keep the login.
                 credentials.import_aws_cache(destination, url, home)
                 (source / second).unlink()

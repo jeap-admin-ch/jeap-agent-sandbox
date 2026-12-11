@@ -188,13 +188,19 @@ imports must target a variable declared as `proxyManaged` by the named feature:
 }
 ```
 
-`json_entry` selects one list entry by `baseUrl` and reads `token` by default.
+`json_entry` selects one list entry whose `baseUrl` has the record's scheme,
+host and port, and reads `token` by default. Entries for other origins, including
+plain-HTTP, path-based or unparsable URLs and entries without `baseUrl`, are
+skipped without validation; a selected entry must be a plain HTTPS origin.
 Optional `token_field`, `user_field` and `encoding: "basic"` support clients
 whose private login registry stores HTTP Basic credentials. `json_map` selects
 an object by `entry`; `curlrc` accepts one Authorization Bearer header.
 `kind: "argocd"` resolves a JSON Argo CD CLI context referenced by its registry
 entry. `gh_account` obtains a token for the unique host `gh` account selected by
-`suffix` or `exclude_suffix`; only the fixed `gh auth` commands are executed.
+`suffix` or `exclude_suffix`; its `origin` must be `https://github.com`, and only
+the fixed `gh auth` commands are executed. A missing or failing `gh`, no login or
+no matching account is skipped; several matching accounts, or a selected account
+whose token cannot be read, are errors.
 Explicit environment variables take precedence over imported values.
 
 Credentials that must be readable by a CLI rather than substituted by the
@@ -241,13 +247,12 @@ Malformed, broad-permission, symlinked or foreign-owned sources fail closed.
 Destinations are written below Enclave's state directory
 (`$XDG_STATE_HOME/enclave`, default `~/.local/state/enclave`). Symlinks above
 that directory are resolved once; directories below it are opened without
-following symlinks. Writes use those pinned directories, and inventory entries must be cache
-basenames consisting of 40 lowercase hexadecimal characters followed by `.json`.
-Cache files whose host source disappeared are retained: a filename in the import
-inventory does not prove that a sandbox login has not renewed its contents.
-Removing a host cache entry therefore does not log the sandbox out; manage that
-session explicitly inside the sandbox. A subsequent import drops absent names
-from its inventory when it imports other matching host entries.
+following symlinks. Writes use those pinned directories.
+Cache files whose host source disappeared are retained, because a sandbox login
+may have renewed their contents since the import. Removing a host cache entry
+therefore does not log the sandbox out; manage that session explicitly inside
+the sandbox. No import inventory is kept; a `.host-sso-imports.json` file left by
+an earlier version is ignored and left untouched.
 Feature-auth imports contain real credentials readable inside the sandbox; use
 them only for dedicated, least-privilege sessions.
 

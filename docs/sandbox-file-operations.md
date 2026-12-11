@@ -268,9 +268,8 @@ share session history or all package caches across projects.
 
 When a preset selects `host_credentials.feature_auth`, the launcher may update
 validated files below `STATE/features/NAME/auth/` before startup: the sanitized
-single-context kubeconfig at `kube/agents-dev.config`, matching AWS SSO entries
-at `sso/cache/<sha1>.json`, and the non-secret import inventory next to that
-cache. An existing SSO entry is replaced only if it is missing or invalid, or if
+single-context kubeconfig at `kube/agents-dev.config` and matching AWS SSO entries
+at `sso/cache/<sha1>.json`. An existing SSO entry is replaced only if it is missing or invalid, or if
 the host token expires later. It never copies an arbitrary host directory. Gateway imports remain in
 the Enclave process environment and native secret store rather than this auth
 directory.

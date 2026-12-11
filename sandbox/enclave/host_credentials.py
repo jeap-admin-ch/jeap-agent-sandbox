@@ -30,6 +30,18 @@ def origin(value):
         raise ValueError('Credential origin must be an HTTPS origin') from None
 
 
+def same_origin(value, target):
+    """Leniently compare scheme, host and port; unparsable values never match."""
+    try:
+        parsed, expected = urlsplit(value), urlsplit(target)
+        defaults = {'https': 443, 'http': 80}
+        return bool(parsed.hostname) and (
+            (parsed.scheme.lower(), parsed.hostname.lower(), parsed.port or defaults.get(parsed.scheme.lower()))
+            == (expected.scheme, expected.hostname, expected.port or defaults.get(expected.scheme)))
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
 def host_path(value):
     if not isinstance(value, str) or not value or '\n' in value or '\r' in value:
         raise ValueError('Credential source paths must be non-empty strings')
@@ -64,7 +76,8 @@ def validate(settings):
             raise ValueError('Gateway credentials require a valid feature and environment variable')
         if kind != 'gh_account':
             host_path(record.get('path'))
-        origin(record.get('origin'))
+        if origin(record.get('origin')) != 'https://github.com' and kind == 'gh_account':
+            raise ValueError('gh_account origin must be https://github.com')
         if kind == 'json_entry':
             for field in ('token_field', 'user_field'):
                 if field in record and (not isinstance(record[field], str) or not record[field]):
@@ -217,6 +230,7 @@ def curlrc(record):
 
 
 def gh_account(record, env):
+    """A missing gh, login or matching account is optional; ambiguous or unreadable selections are not."""
     gh = shutil.which('gh', path=env.get('PATH'))
     if not gh:
         return None
@@ -226,27 +240,37 @@ def gh_account(record, env):
     try:
         status = subprocess.run([gh, 'auth', 'status', '--hostname', 'github.com'],
                                 env=clean, capture_output=True, text=True, timeout=15)
-        accounts = re.findall(r'Logged in to github\.com (?:account|as) (\S+)',
-                              status.stdout + status.stderr)
-        if 'suffix' in record:
-            matches = [account for account in accounts if account.endswith(record['suffix'])]
-        else:
-            matches = [account for account in accounts if not account.endswith(record['exclude_suffix'])]
-        if len(matches) != 1:
-            return None
-        result = subprocess.run([gh, 'auth', 'token', '--hostname', 'github.com', '--user', matches[0]],
-                                env=clean, capture_output=True, text=True, timeout=15)
-        return token(result.stdout.strip()) if result.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
+    accounts = re.findall(r'Logged in to github\.com (?:account|as) (\S+)',
+                          status.stdout + status.stderr)
+    if 'suffix' in record:
+        matches = [account for account in accounts if account.endswith(record['suffix'])]
+    else:
+        matches = [account for account in accounts if not account.endswith(record['exclude_suffix'])]
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise ValueError(f'Several host gh accounts match the {record["variable"]} selector; '
+                         'make suffix or exclude_suffix more specific or set the variable explicitly')
+    try:
+        result = subprocess.run([gh, 'auth', 'token', '--hostname', 'github.com', '--user', matches[0]],
+                                env=clean, capture_output=True, text=True, timeout=15)
+        if result.returncode != 0:
+            raise ValueError()
+        return token(result.stdout.strip())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise ValueError(f'Cannot read the token of the selected host gh account for {record["variable"]}; '
+                         'contents withheld') from None
 
 
 def optional_entry(entries, target):
-    """A missing selection is optional; malformed or ambiguous registries are not."""
+    """A missing selection is optional; malformed registries and invalid or ambiguous matches are not."""
     if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
         raise ValueError()
-    matches = [entry for entry in entries if origin(entry.get('baseUrl')) == target]
-    if len(matches) > 1:
+    # Unrelated entries (other hosts, paths below other hosts, plain HTTP) are not validated.
+    matches = [entry for entry in entries if same_origin(entry.get('baseUrl'), target)]
+    if len(matches) > 1 or any(origin(entry['baseUrl']) != target for entry in matches):
         raise ValueError()
     return matches[0] if matches else None
 
@@ -341,27 +365,6 @@ def atomic_write(path, content, base):
         atomic_write_at(directory, path.name, content)
 
 
-def import_inventory(directory):
-    try:
-        descriptor = os.open('.host-sso-imports.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                             dir_fd=directory)
-    except FileNotFoundError:
-        return []
-    with os.fdopen(descriptor, 'rb') as source:
-        info = os.fstat(source.fileno())
-        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077
-                or info.st_uid != os.getuid() or info.st_size > MAX_FILE):
-            raise ValueError('Invalid AWS host-import inventory')
-        try:
-            previous = json.loads(source.read(MAX_FILE + 1))
-        except (ValueError, UnicodeDecodeError):
-            raise ValueError('Invalid AWS host-import inventory') from None
-    if not isinstance(previous, list) or not all(
-            isinstance(name, str) and re.fullmatch(r'[0-9a-f]{40}\.json', name) for name in previous):
-        raise ValueError('Invalid AWS host-import inventory')
-    return previous
-
-
 def kubeconfig(record):
     path = host_path(record['path'])
     data = json_data(path)
@@ -438,24 +441,15 @@ def import_aws_cache(destination, start_url, base):
             imported[path.name] = ((json.dumps(data, indent=2) + '\n').encode(), expiry(data))
     if not imported:
         return
-    with private_directory(destination.parent, base) as inventory_dir, \
-            private_directory(destination, base) as cache_dir:
-        import_inventory(inventory_dir)  # Validate existing metadata before replacing it.
-        # A filename does not prove that its contents are still ours: a sandbox
-        # login may have refreshed it since the previous import. Never delete
-        # cached sessions just because their host source disappeared. The new
-        # inventory below drops those names without touching the login files.
-        owned = []
+    # Cache files are never deleted: a sandbox login may have renewed one since
+    # a previous import, even if its host source has disappeared.
+    with private_directory(destination, base) as cache_dir:
         for name, (content, expires) in imported.items():
             existing, existing_expires = cached_entry(cache_dir, name)
-            if existing == content:
-                owned.append(name)
-            elif existing_expires is None or (expires is not None and expires > existing_expires):
+            if existing != content and (existing_expires is None
+                                        or (expires is not None and expires > existing_expires)):
                 atomic_write_at(cache_dir, name, content)
-                owned.append(name)
             # Otherwise a sandbox login (e.g. `aws sso login`) holds a token valid at least as long.
-        atomic_write_at(inventory_dir, '.host-sso-imports.json',
-                        (json.dumps(sorted(owned), indent=2) + '\n').encode())
 
 
 def prepare(root, state, env, settings):
