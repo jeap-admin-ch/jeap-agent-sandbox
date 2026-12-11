@@ -1,5 +1,8 @@
 import base64
+import configparser
+import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,6 +10,7 @@ from unittest.mock import patch
 import subprocess
 
 import host_credentials as credentials
+from aws_setup import configure_aws
 
 
 class HostCredentials(unittest.TestCase):
@@ -142,3 +146,105 @@ class HostCredentials(unittest.TestCase):
             source.chmod(0o644)
             with self.assertRaisesRegex(ValueError, 'private regular file'):
                 credentials.json_data(source)
+
+    def test_inventory_rejects_paths_outside_cache_before_mutation(self):
+        for malicious in ('../victim', '/tmp/victim', 'x.json', 42):
+            with self.subTest(entry=malicious), tempfile.TemporaryDirectory() as temporary:
+                home = Path(temporary)
+                self.private_json(home / '.aws/sso/cache' / ('a' * 40 + '.json'),
+                                  {'startUrl': 'https://login.example/start', 'accessToken': 'fixture'})
+                destination = home / 'auth/sso/cache'
+                destination.mkdir(parents=True)
+                victim = destination.parent / 'victim'
+                victim.write_text('untouched')
+                entry = str(victim) if malicious == '/tmp/victim' else malicious
+                self.private_json(destination.parent / '.host-sso-imports.json', [entry])
+                with patch.object(Path, 'home', return_value=home), \
+                        self.assertRaisesRegex(ValueError, 'inventory'):
+                    credentials.import_aws_cache(destination, 'https://login.example/start')
+                self.assertEqual(victim.read_text(), 'untouched')
+                self.assertEqual(list(destination.iterdir()), [])
+
+    def test_import_rejects_symlinked_auth_directories(self):
+        for relative in ('kube', 'sso', 'sso/cache'):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as temporary:
+                home = Path(temporary)
+                outside = home / 'outside'
+                outside.mkdir()
+                link = home / 'auth' / relative
+                link.parent.mkdir(parents=True)
+                link.symlink_to(outside, target_is_directory=True)
+                with self.assertRaisesRegex(ValueError, 'credential destination'):
+                    credentials.atomic_write(home / 'auth' / relative / 'token', b'fixture')
+                self.assertEqual(list(outside.iterdir()), [])
+
+    def test_open_directory_remains_pinned_if_path_is_replaced_by_symlink(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            directory, moved, outside = root / 'auth/kube', root / 'auth/moved', root / 'outside'
+            outside.mkdir()
+            with credentials.private_directory(directory) as descriptor:
+                directory.rename(moved)
+                directory.symlink_to(outside, target_is_directory=True)
+                credentials.atomic_write_at(descriptor, 'config', b'fixture')
+            self.assertEqual(list(outside.iterdir()), [])
+            self.assertEqual((moved / 'config').read_bytes(), b'fixture')
+
+    def test_final_symlink_is_replaced_without_touching_its_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            victim = root / 'victim'
+            victim.write_text('untouched')
+            target = root / 'token'
+            target.symlink_to(victim)
+            credentials.atomic_write(target, b'fixture')
+            self.assertEqual(victim.read_text(), 'untouched')
+            self.assertFalse(target.is_symlink())
+            self.assertEqual(target.read_bytes(), b'fixture')
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+    def test_inventory_symlink_is_rejected_and_stale_cache_files_are_removed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            destination = home / 'auth/sso/cache'
+            current, stale = 'a' * 40 + '.json', 'b' * 40 + '.json'
+            self.private_json(home / '.aws/sso/cache' / current,
+                              {'startUrl': 'https://login.example/start', 'accessToken': 'fixture'})
+            self.private_json(destination / stale, {})
+            inventory = destination.parent / '.host-sso-imports.json'
+            foreign = self.private_json(home / 'foreign', [stale])
+            inventory.symlink_to(foreign)
+            with patch.object(Path, 'home', return_value=home):
+                with self.assertRaises(ValueError):
+                    credentials.import_aws_cache(destination, 'https://login.example/start')
+                self.assertTrue((destination / stale).exists())
+                inventory.unlink()
+                self.private_json(inventory, [stale])
+                credentials.import_aws_cache(destination, 'https://login.example/start')
+            self.assertFalse((destination / stale).exists())
+            self.assertTrue((destination / current).exists())
+
+    def test_imported_profiles_resolve_cache_for_distinct_host_session_names(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            config_file = home / '.aws/config'
+            config_file.parent.mkdir()
+            config_file.write_text(''.join(
+                f'[sso-session {session}]\nsso_start_url=https://login.example/start\n'
+                f'sso_region=eu-west-1\n[profile {session}]\nsso_session={session}\n'
+                for session in ('corporate', 'other-session')))
+            for session in ('corporate', 'other-session'):
+                key = hashlib.sha1(session.encode()).hexdigest() + '.json'
+                self.private_json(home / '.aws/sso/cache' / key,
+                                  {'startUrl': 'https://login.example/start', 'accessToken': session})
+            settings = {'start_url': 'https://login.example/start', 'region': 'eu-west-1', 'session': 'team'}
+            with patch.dict(os.environ, AWS_CONFIG_FILE=str(config_file)), patch.object(Path, 'home', return_value=home):
+                configure_aws(home / 'config', home, ('codex',), settings)
+                credentials.import_aws_cache(home / 'auth/sso/cache', settings['start_url'])
+            imported = configparser.RawConfigParser()
+            imported.read(home / 'config/tools/codex/jeap-aws-config')
+            for profile in ('corporate', 'other-session'):
+                session = imported['profile ' + profile]['sso_session']
+                key = hashlib.sha1(session.encode()).hexdigest() + '.json'
+                data = json.loads((home / 'auth/sso/cache' / key).read_text())
+                self.assertEqual(data['accessToken'], profile)

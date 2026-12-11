@@ -1,12 +1,14 @@
 """Validated host credential imports selected by an external preset."""
 import base64
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import secrets
+import stat
 import subprocess
-import tempfile
 from urllib.parse import urlsplit
 
 
@@ -274,14 +276,69 @@ def argocd_token(record):
         raise ValueError(f'No valid ArgoCD token or CLI session for {target}; contents withheld') from None
 
 
+@contextmanager
+def private_directory(path):
+    """Pin each directory without following links, including during concurrent changes."""
+    path = path.absolute()
+    if '..' in path.parts:
+        raise ValueError('Credential destination must not contain parent traversal')
+    descriptor = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in path.parts[1:]:
+            try:
+                os.mkdir(part, mode=0o700, dir_fd=descriptor)
+            except FileExistsError:
+                pass
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        yield descriptor
+    except OSError:
+        raise ValueError(f'Unsafe or inaccessible credential destination: {path}') from None
+    finally:
+        os.close(descriptor)
+
+
+def atomic_write_at(directory, name, content):
+    temporary = '.host-import-' + secrets.token_hex(16)
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         0o600, dir_fd=directory)
+    try:
+        with os.fdopen(descriptor, 'wb') as output:
+            output.write(content)
+        # Replace the directory entry, never open/chmod a potentially swapped target.
+        os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+    finally:
+        try:
+            os.unlink(temporary, dir_fd=directory)
+        except FileNotFoundError:
+            pass
+
+
 def atomic_write(path, content):
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if path.is_symlink():
-        raise ValueError(f'Refusing credential destination symlink: {path}')
-    with tempfile.NamedTemporaryFile(mode='wb', dir=path.parent, delete=False) as output:
-        output.write(content)
-    os.replace(output.name, path)
-    path.chmod(0o600)
+    with private_directory(path.parent) as directory:
+        atomic_write_at(directory, path.name, content)
+
+
+def import_inventory(directory):
+    try:
+        descriptor = os.open('.host-sso-imports.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                             dir_fd=directory)
+    except FileNotFoundError:
+        return []
+    with os.fdopen(descriptor, 'rb') as source:
+        info = os.fstat(source.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077
+                or info.st_uid != os.getuid() or info.st_size > MAX_FILE):
+            raise ValueError('Invalid AWS host-import inventory')
+        try:
+            previous = json.loads(source.read(MAX_FILE + 1))
+        except (ValueError, UnicodeDecodeError):
+            raise ValueError('Invalid AWS host-import inventory') from None
+    if not isinstance(previous, list) or not all(
+            isinstance(name, str) and re.fullmatch(r'[0-9a-f]{40}\.json', name) for name in previous):
+        raise ValueError('Invalid AWS host-import inventory')
+    return previous
 
 
 def kubeconfig(record):
@@ -330,19 +387,18 @@ def import_aws_cache(destination, start_url):
             imported[path.name] = (json.dumps(data, indent=2) + '\n').encode()
     if not imported:
         return
-    inventory = destination.parent / '.host-sso-imports.json'
-    previous = json_data(inventory) if inventory.exists() else []
-    if not isinstance(previous, list) or not all(isinstance(name, str) for name in previous):
-        raise ValueError('Invalid AWS host-import inventory')
-    destination.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for name in previous:
-        if name not in imported:
-            path = destination / name
-            if path.is_file() and not path.is_symlink():
-                path.unlink()
-    for name, content in imported.items():
-        atomic_write(destination / name, content)
-    atomic_write(inventory, (json.dumps(sorted(imported), indent=2) + '\n').encode())
+    with private_directory(destination.parent) as inventory_dir, private_directory(destination) as cache_dir:
+        previous = import_inventory(inventory_dir)
+        for name in previous:
+            if name not in imported:
+                try:
+                    os.unlink(name, dir_fd=cache_dir)
+                except FileNotFoundError:
+                    pass
+        for name, content in imported.items():
+            atomic_write_at(cache_dir, name, content)
+        atomic_write_at(inventory_dir, '.host-sso-imports.json',
+                        (json.dumps(sorted(imported), indent=2) + '\n').encode())
 
 
 def prepare(root, state, env, settings):

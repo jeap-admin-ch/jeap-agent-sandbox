@@ -202,7 +202,10 @@ gateway use `feature_auth`. `kubeconfig` accepts only a private, single-context,
 token-based JSON kubeconfig for the declared HTTPS origin, sanitizes it and
 stores it as `kube/agents-dev.config` in that feature's private auth store.
 `aws_sso_cache` copies only cache entries matching the preset's `aws_sso`
-portal into the feature auth store:
+portal into the feature auth store. Imported profiles retain their original
+SSO session names so the copied cache filenames still match. To renew one of
+these sessions, use `aws sso login --profile PROFILE`; the preset's session
+alias remains available for separate sandbox logins:
 
 ```json
 {
@@ -225,6 +228,9 @@ portal into the feature auth store:
 
 Missing optional sources leave the feature's existing sandbox login untouched.
 Malformed, broad-permission, symlinked or foreign-owned sources fail closed.
+Destination directories are opened without following symlinks. Writes and stale
+cache cleanup use those pinned directories, and inventory entries must be cache
+basenames consisting of 40 lowercase hexadecimal characters followed by `.json`.
 Feature-auth imports contain real credentials readable inside the sandbox; use
 them only for dedicated, least-privilege sessions.
 

@@ -12,6 +12,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Allow external presets to refresh validated gateway tokens, dedicated
   kubeconfigs and matching AWS SSO cache entries from the host before each
   session, without executing preset-provided commands or mounting host homes.
+- Confine credential writes and stale AWS cache cleanup to safely opened auth
+  directories, rejecting symlinked directories and invalid inventory paths.
+- Preserve imported AWS profile session names so their host token cache keys
+  remain usable even when the preset uses a different session name.
 
 ## [0.3.0] - 2026-12-10
 
