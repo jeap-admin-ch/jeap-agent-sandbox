@@ -44,6 +44,7 @@ class ToolchainArchive(unittest.TestCase):
             (root / 'v0.0.1/usr').mkdir(parents=True)
             (root / 'storage').mkdir()
             with patch.object(tools, 'location', return_value=root), \
+                    patch.object(tools, 'user_policy', return_value=self.home() / 'policy.json'), \
                     patch.object(tools.platform, 'machine', return_value='x86_64'), \
                     patch.object(tools.os, 'getuid', return_value=1000), \
                     patch.object(tools, 'urlopen', side_effect=AssertionError('downloaded')), \
@@ -69,8 +70,10 @@ class ToolchainArchive(unittest.TestCase):
                               'print(json.dumps([os.environ["CONTAINERS_REGISTRIES_CONF"], os.environ["XDG_CONFIG_HOME"], sys.argv[1:]]))\n')
             binary.chmod(0o755)
             with patch.object(tools, 'location', return_value=root), \
+                    patch.object(tools, 'user_policy', return_value=self.home() / 'policy.json'), \
                     patch.object(tools.platform, 'machine', return_value='x86_64'), \
-                    patch.object(tools.os, 'getuid', return_value=1000):
+                    patch.object(tools.os, 'getuid', return_value=1000), \
+                    patch('sys.stdout', new_callable=io.StringIO):
                 wrapper = tools.install()
             output = subprocess.check_output([str(wrapper), 'build', '-f', 'file with spaces'], text=True,
                                              env=dict(os.environ, CONTAINERS_REGISTRIES_CONF='/wrong'))
@@ -78,3 +81,40 @@ class ToolchainArchive(unittest.TestCase):
             self.assertEqual((Path(config) / "containers/policy.json").read_text(), '{"default": []}')
             self.assertEqual(registry, str(package / 'etc/containers/registries.conf'))
             self.assertEqual(args, ['build', '-f', 'file with spaces'])
+
+    def test_user_policy_is_created_when_missing(self):
+        import install_container_tools as tools
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'source.json').write_text('{"default": []}')
+            target = root / 'home/.config/containers/policy.json'
+            with patch.object(tools, 'user_policy', return_value=target), \
+                    patch('sys.stdout', new_callable=io.StringIO):
+                self.assertTrue(tools.provide_user_policy(root / 'source.json'))
+            self.assertEqual(target.read_text(), '{"default": []}')
+            self.assertEqual(target.stat().st_mode & 0o777, 0o644 & ~self.umask())
+
+    def test_existing_user_policy_is_kept(self):
+        import install_container_tools as tools
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'source.json').write_text('{"default": []}')
+            target = root / 'policy.json'
+            target.write_text('{"custom": true}')
+            with patch.object(tools, 'user_policy', return_value=target):
+                self.assertFalse(tools.provide_user_policy(root / 'source.json'))
+            self.assertEqual(target.read_text(), '{"custom": true}')
+
+    def home(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        return Path(directory.name)
+
+    @staticmethod
+    def umask():
+        import os
+        current = os.umask(0)
+        os.umask(current)
+        return current

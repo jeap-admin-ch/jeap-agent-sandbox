@@ -17,11 +17,20 @@ import time
 
 ROOT = Path('/tmp/jeap-nested-engine')
 ENDPOINT = ROOT / 'client.sock'
+# Keep equal to runner.ENGINE_PROFILE_LABELS; the stack with "unconfined" is the same policy.
+ENGINE_PROFILE_LABELS = ('jeap-agent-engine (enforce)', 'jeap-agent-engine//&unconfined (enforce)')
 
 
 def state():
     return dict((key, value.strip()) for key, value in
                 (line.split(':', 1) for line in Path('/proc/self/status').read_text().splitlines() if ':' in line))
+
+
+def check_security_prerequisites():
+    current = state()
+    if (os.getuid() != 0 or current['NoNewPrivs'] != '1' or current['Seccomp'] != '2'
+            or Path('/proc/self/attr/current').read_text().strip() not in ENGINE_PROFILE_LABELS):
+        raise ValueError('Missing session security prerequisites')
 
 
 def drop_privileges(uid, gid):
@@ -215,10 +224,7 @@ def main():
         os.environ.update(HOME=account.pw_dir, USER=account.pw_name, LOGNAME=account.pw_name)
         drop_privileges(args.uid, args.gid)
         os.execvpe(command[0], command, os.environ)
-    current = state()
-    if (os.getuid() != 0 or current['NoNewPrivs'] != '1' or current['Seccomp'] != '2'
-            or Path('/proc/self/attr/current').read_text().strip() != 'jeap-agent-engine (enforce)'):
-        raise ValueError('Missing session security prerequisites')
+    check_security_prerequisites()
     # In the separately mapped userns, even engine NET_ADMIN cannot read/alter the
     # gateway firewall. Refuse a namespace layout that grants that authority.
     firewall = subprocess.run(['iptables', '-S'], capture_output=True, timeout=5)
