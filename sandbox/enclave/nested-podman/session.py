@@ -217,7 +217,7 @@ def main():
         os.execvpe(command[0], command, os.environ)
     current = state()
     if (os.getuid() != 0 or current['NoNewPrivs'] != '1' or current['Seccomp'] != '2'
-            or Path('/proc/self/attr/current').read_text().strip() != 'jeap-agent-engine (enforce)'):
+            or Path('/proc/self/attr/current').read_text().strip() not in ('jeap-agent-engine (enforce)', 'jeap-agent-engine//&unconfined (enforce)')):
         raise ValueError('Missing session security prerequisites')
     # In the separately mapped userns, even engine NET_ADMIN cannot read/alter the
     # gateway firewall. Refuse a namespace layout that grants that authority.
