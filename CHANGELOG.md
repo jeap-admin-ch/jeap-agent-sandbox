@@ -22,6 +22,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Accept the stacked AppArmor label `jeap-agent-engine//&unconfined` that newer
   kernels and AppArmor 5 report for the private engine profile, so sessions and
   Testcontainers start again on hosts such as Ubuntu 26.04.
+- Create `~/.config/containers/policy.json` from the bundled policy when it is
+  missing: Podman ignores the private toolchain's `XDG_CONFIG_HOME` copy and
+  failed on hosts without containers-common. An existing policy is kept.
 
 ## [0.2.4] - 2026-12-08
 
