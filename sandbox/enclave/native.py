@@ -22,7 +22,8 @@ from preset_extensions import resolve_extensions, install_extensions
 from git_presets import git_source, read_git_preset, resolve_source, semver, notify_updates, offer_updates
 from workspace import create_workspace, export_changes
 from runtime import validate_runtime
-from host_credentials import prepare as prepare_host_credentials, validate as validate_host_credentials
+from nested_setup import option
+from host_credentials import host_path, prepare as prepare_host_credentials, validate as validate_host_credentials
 import foreground
 
 AGENTS = ("codex", "claude", "copilot", "opencode")
@@ -130,11 +131,11 @@ def load_presets(presets, saved_features=None, refresh_sources=()):
                         raise ValueError('github_token_env must name a *_TOKEN or *_PAT variable')
                     settings[key] = value
                 elif key == "host_ca_bundle":
-                    if (not isinstance(value, str) or not value or '\n' in value or '\r' in value
-                            or not Path(value).expanduser().is_absolute()):
-                        raise ValueError('host_ca_bundle must be an absolute host path or ~/ path')
+                    host_path(value)
                     settings[key] = value
                 elif key == "host_credentials":
+                    if isinstance(preset, str) and preset.startswith('https://'):
+                        raise ValueError('Host credentials require a local or commit-pinned Git preset')
                     validate_host_credentials(value)
                     for kind in ('gateway', 'feature_auth'):
                         settings['host_credentials'][kind].extend(value.get(kind, []))
@@ -144,6 +145,10 @@ def load_presets(presets, saved_features=None, refresh_sources=()):
                     settings[key] = value
                 else:
                     raise ValueError(f"Unknown preset setting {key}: {preset}")
+    kube_features = [item['feature'] for item in settings['host_credentials']['feature_auth']
+                     if item['kind'] == 'kubeconfig']
+    if len(set(kube_features)) != len(kube_features):
+        raise ValueError('Only one kubeconfig import per feature is supported')
     if not set(settings["direct_hosts"]).issubset(settings["allow_hosts"]):
         raise ValueError("direct_hosts must be included in allow_hosts")
     if not settings.get("aws_sso") and any(
@@ -262,7 +267,8 @@ def init(preset, dev_profile=None, refresh_sources=()):
     write_json(root / "session-settings.json", {k: v for k, v in settings.items() if k != "allow_hosts"})
     write_resolvers(root, settings)
     if settings.get("aws_sso"):
-        configure_aws(root, Path.home(), AGENTS, settings["aws_sso"])
+        configure_aws(root, Path.home(), AGENTS, settings["aws_sso"],
+                      preserve_sessions=uses_aws_cache(settings))
     print(f"Configured {', '.join(str(source) for source in preset)} in {root}")
 
 
@@ -330,7 +336,6 @@ def session_settings(root):
 
 def select_features(root, extra, env):
     """Enable the private Testcontainers engine unless the session opts out."""
-    from nested_setup import option
     features = option(launcher_part(extra), '--features')
     selected_features = features.split(',') if features else read_json(root / 'config.json').get('features', [])
     without_testcontainers, extra = take_flag(extra, '--without-testcontainers')
@@ -358,6 +363,16 @@ def select_features(root, extra, env):
     return extra, False
 
 
+def shared_feature_auth(config, options):
+    scope = option(options, '--auth-scope') or config.get('auth_scope', 'shared')
+    return scope == 'shared' and '--ephemeral' not in options and not config.get('ephemeral')
+
+
+def uses_aws_cache(settings):
+    return any(record['kind'] == 'aws_sso_cache'
+               for record in settings.get('host_credentials', {}).get('feature_auth', []))
+
+
 def prepare_agent(root, agent, env, settings):
     """Import host agent settings and credentials the session may use."""
     env.pop("JEAP_OPENCODE_PLUGIN_CACHE", None)
@@ -370,11 +385,14 @@ def prepare_agent(root, agent, env, settings):
             cache_root / "jeap-agent-sandbox/opencode-plugins" / project_key)
     import_plugins(root, Path.home(), agent, Path.cwd())
     if settings.get("aws_sso"):
-        configure_aws(root, Path.home(), (agent,), settings["aws_sso"])
+        configure_aws(root, Path.home(), (agent,), settings["aws_sso"],
+                      preserve_sessions=uses_aws_cache(settings))
     # Explicit host_credentials selectors (e.g. gh_account) win over the active gh login fallback.
     prepare_host_credentials(root, enclave_state_root(env), env, settings)
-    if settings.get("github_token_env"):
-        configure_service_credentials(env, settings["github_token_env"])
+    fallback = settings.get('github_token_env')
+    selectors = settings.get('host_credentials', {}).get('gateway', [])
+    if fallback and not any(r['kind'] == 'gh_account' and r['variable'] == fallback for r in selectors):
+        configure_service_credentials(env, fallback)
 
 
 def start_session(binary, agent, extra, env, settings, snapshot, instructions):
@@ -434,6 +452,11 @@ def run(agent, extra):
         from banner import show
         show(extra)
     extra, without_nested = select_features(root, extra, env)
+    if settings.get('host_credentials', {}).get('feature_auth'):
+        config = read_json(root / 'config.json')
+        if not shared_feature_auth(config, launcher_part(extra)):
+            imports = {**settings['host_credentials'], 'feature_auth': []}
+            settings = {**settings, 'host_credentials': imports}
     prepare_agent(root, agent, env, settings)
     return start_session(binary, agent, extra, env, settings, snapshot=not mount_workspace,
                          instructions=not without_nested)

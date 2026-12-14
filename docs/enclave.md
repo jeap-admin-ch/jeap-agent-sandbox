@@ -283,24 +283,27 @@ fail instead of disabling TLS verification. Configure VM-specific paths in the e
 
 `aws_sso` enables metadata-only import for the specified HTTPS portal; host SSO
 token caches are copied only when `host_credentials.feature_auth` selects
-`aws_sso_cache`. Imported profiles keep the host's `sso_session` name; renew
-their sandbox logins with `aws sso login --profile PROFILE`. It does not
-install AWS CLI or create an auth store. The selected feature supplies those.
+`aws_sso_cache`. With cache import, profiles keep the host's `sso_session` name.
+Renew them with `aws sso login --profile PROFILE`. Metadata-only imports keep
+the preset's session alias. The feature supplies the AWS CLI. Cache imports
+create the required directories in its shared auth store.
 `github_token_env` enables fallback from host `gh auth token --hostname github.com`
-into the named `*_TOKEN` or `*_PAT` variable, if neither the environment nor a
-`host_credentials` provider such as `gh_account` has set it. The feature must
+into the named `*_TOKEN` or `*_PAT` variable, when it remains unset.
+A configured `gh_account` selector for that variable disables this fallback. The feature must
 declare that variable as a gateway-managed credential; the launcher does not
 make it a container environment variable automatically. Never store token values
 in presets.
 
-`host_credentials` refreshes explicitly selected host logins before each session.
+Local and commit-pinned Git presets can select `host_credentials`. Gateway
+imports run before each session. Feature-auth imports require shared auth scope
+and a persistent session.
 Gateway providers can read private JSON login registries, one-token curl
 configuration or a named host `gh` account, but only into a variable declared
 `proxyManaged` by the selected feature. Feature-auth providers can sanitize a
 dedicated token kubeconfig or copy AWS SSO cache entries for the configured
 portal into that feature's private auth store. Missing sources, entries and
-`gh` accounts preserve existing sandbox logins, and registry entries for other
-origins are ignored; malformed or broadly readable sources and ambiguous or
+`gh` accounts preserve existing sandbox logins, and unrelated list entries are ignored.
+A named map entry must match its configured origin; malformed or broadly readable sources and ambiguous or
 invalid selections fail closed. These imports
 never run commands supplied by the preset. See
 [Validated host credential imports](development.md#2-define-the-preset) for the

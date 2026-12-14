@@ -14,6 +14,63 @@ from aws_setup import configure_aws
 
 
 class HostCredentials(unittest.TestCase):
+    def test_mutable_url_preset_cannot_request_host_credentials(self):
+        import io
+        import native
+        source = io.BytesIO(b'{"host_credentials":{"gateway":[]}}')
+        with patch.object(native, 'urlopen', return_value=source):
+            with self.assertRaisesRegex(ValueError, 'commit-pinned'):
+                native.load_presets('https://example.org/preset.json')
+
+    def test_session_overrides_control_feature_auth_only_before_agent_separator(self):
+        import native
+        for config, args, expected in [
+                ({}, ['--auth-scope=project'], False), ({}, ['--ephemeral'], False),
+                ({'ephemeral': True}, [], False), ({'auth_scope': 'project'}, [], False),
+                ({'auth_scope': 'project'}, ['--auth-scope', 'shared'], True),
+                ({}, ['--', '--ephemeral'], True)]:
+            with self.subTest(args=args, config=config):
+                self.assertEqual(native.shared_feature_auth(config, native.launcher_part(args)), expected)
+
+    def test_explicit_account_without_match_disables_generic_fallback(self):
+        import native
+        settings = {'github_token_env': 'GH_TOKEN', 'host_credentials': {
+            'gateway': [self.gh_record(suffix='_missing')]}}
+        with patch.object(native, 'import_plugins'), patch.object(native, 'prepare_host_credentials'), \
+                patch.object(native, 'configure_service_credentials') as fallback:
+            native.prepare_agent(None, 'codex', {}, settings)
+        fallback.assert_not_called()
+
+    def test_cache_read_failure_prevents_replacement(self):
+        with patch.object(credentials.os, 'open', side_effect=PermissionError(13, 'denied')):
+            with self.assertRaises(PermissionError):
+                credentials.cached_entry(5, 'entry.json')
+
+    def test_ipv6_origin_and_gateway_names(self):
+        target = credentials.origin('https://[::1]:8443')
+        self.assertTrue(credentials.same_origin('https://[::1]:8443', target))
+        record = self.gh_record(suffix='_team')
+        with self.assertRaises(ValueError):
+            credentials.validate({'gateway': [{**record, 'variable': 'LD_PRELOAD'}]})
+
+    def test_kubeconfig_filename_is_a_leaf_and_duplicate_features_are_rejected(self):
+        import native
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self.private_json(root / 'input', self.kubeconfig_data())
+            record = {'kind': 'kubeconfig', 'feature': 'team', 'origin': 'https://api.example.org:6443',
+                      'path': str(source), 'filename': 'team.config'}
+            imports = credentials.validate({'feature_auth': [record]})
+            settings = {'host_credentials': imports}
+            credentials.prepare(root, root / 'state', {}, settings)
+            self.assertTrue((root / 'state/features/team/auth/kube/team.config').is_file())
+            with self.assertRaises(ValueError):
+                credentials.validate({'feature_auth': [{**record, 'filename': '../outside'}]})
+            preset = root / 'preset.json'
+            preset.write_text(json.dumps(settings))
+            with self.assertRaisesRegex(ValueError, 'one kubeconfig'):
+                native.load_presets([str(preset), str(preset)])
+
     def test_missing_optional_registry_selections_are_skipped(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'registry.json'
@@ -291,7 +348,9 @@ class HostCredentials(unittest.TestCase):
     def test_kubeconfig_is_sanitized_into_feature_auth(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            source = self.private_json(root / 'kubeconfig', self.kubeconfig_data())
+            input_config = self.kubeconfig_data()
+            input_config['clusters'][0]['cluster']['proxy-url'] = 'https://proxy.example.org'
+            source = self.private_json(root / 'kubeconfig', input_config)
             settings = {'host_credentials': {'gateway': [], 'feature_auth': [{
                 'kind': 'kubeconfig', 'feature': 'team', 'path': str(source),
                 'origin': 'https://api.example.org:6443'}]}}
@@ -300,6 +359,7 @@ class HostCredentials(unittest.TestCase):
             target = state / 'features/team/auth/kube/agents-dev.config'
             data = json.loads(target.read_text())
             self.assertNotIn('preferences', data)
+            self.assertNotIn('proxy-url', data['clusters'][0]['cluster'])
             self.assertEqual(data['users'][0]['user'], {'token': 'kube-token'})
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
@@ -554,7 +614,7 @@ class HostCredentials(unittest.TestCase):
                                   {'startUrl': 'https://login.example/start', 'accessToken': session})
             settings = {'start_url': 'https://login.example/start', 'region': 'eu-west-1', 'session': 'team'}
             with patch.dict(os.environ, AWS_CONFIG_FILE=str(config_file)), patch.object(Path, 'home', return_value=home):
-                configure_aws(home / 'config', home, ('codex',), settings)
+                configure_aws(home / 'config', home, ('codex',), settings, preserve_sessions=True)
                 credentials.import_aws_cache(home / 'auth/sso/cache', settings['start_url'], home)
             imported = configparser.RawConfigParser()
             imported.read(home / 'config/tools/codex/jeap-aws-config')

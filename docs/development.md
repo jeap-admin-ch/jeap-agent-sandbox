@@ -196,7 +196,11 @@ and port are validated: a path, query or fragment there, or more than one such
 entry, rejects the import.
 Optional `token_field`, `user_field` and `encoding: "basic"` support clients
 whose private login registry stores HTTP Basic credentials. `json_map` selects
-an object by `entry`; `curlrc` accepts one Authorization Bearer header.
+an object by `entry`. The `curlrc` provider reads one Authorization Bearer
+header from its private source file. The gateway feature defines its destination.
+An optional legacy `origin` on a curlrc record is accepted for compatibility.
+Gateway import variable names must end in `_TOKEN`, `_PAT` or `_BASIC_AUTH`.
+Only local and commit-pinned Git presets can request host credentials.
 `kind: "argocd"` resolves a JSON Argo CD CLI context referenced by its registry
 entry. `gh_account` obtains a token for the unique host `gh` account selected by
 `suffix` or `exclude_suffix`; its `origin` must be `https://github.com`, and only
@@ -211,6 +215,9 @@ Credentials that must be readable by a CLI rather than substituted by the
 gateway use `feature_auth`. `kubeconfig` accepts only a private, single-context,
 token-based JSON kubeconfig for the declared HTTPS origin, sanitizes it and
 stores it as `kube/agents-dev.config` in that feature's private auth store.
+A preset can set `filename` to a plain file name below `kube/`.
+Each feature accepts one kubeconfig across all selected presets. Shared feature
+imports run only in persistent sessions with shared authentication.
 Custom CAs must be embedded as `certificate-authority-data`; absolute and relative
 `certificate-authority` file references are rejected because host files are not
 available in the sandbox.

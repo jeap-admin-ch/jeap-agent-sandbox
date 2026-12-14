@@ -1,5 +1,6 @@
 """Validated host credential imports selected by an external preset."""
 import base64
+import errno
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
@@ -10,6 +11,7 @@ import shutil
 import secrets
 import stat
 import subprocess
+import sys
 from urllib.parse import urlsplit
 
 
@@ -25,7 +27,10 @@ def origin(value):
                 or parsed.query or parsed.fragment or parsed.path not in ('', '/')):
             raise ValueError()
         port = parsed.port
-        return f'https://{parsed.hostname.lower()}' + (f':{port}' if port and port != 443 else '')
+        host = parsed.hostname.lower()
+        if ':' in host:
+            host = f'[{host}]'
+        return f'https://{host}' + (f':{port}' if port and port != 443 else '')
     except (TypeError, ValueError, AttributeError):
         raise ValueError('Credential origin must be an HTTPS origin') from None
 
@@ -49,7 +54,10 @@ def matches(pattern, value):
 def host_path(value):
     if not isinstance(value, str) or not value or '\n' in value or '\r' in value:
         raise ValueError('Credential source paths must be non-empty strings')
-    path = Path(value).expanduser()
+    try:
+        path = Path(value).expanduser()
+    except RuntimeError:
+        raise ValueError('Credential source home directory cannot be resolved') from None
     if not path.is_absolute():
         raise ValueError('Credential source paths must be absolute or start with ~/')
     return path
@@ -79,9 +87,14 @@ def validate(settings):
             raise ValueError('Gateway credentials require a valid feature and environment variable')
         if kind != 'gh_account':
             host_path(record.get('path'))
-        if origin(record.get('origin')) != 'https://github.com' and kind == 'gh_account':
+        if not re.fullmatch(r'[A-Z][A-Z0-9_]*_(?:TOKEN|PAT|BASIC_AUTH)', record['variable']):
+            raise ValueError('Gateway credential variable must end in _TOKEN, _PAT or _BASIC_AUTH')
+        target = origin(record.get('origin')) if kind != 'curlrc' or 'origin' in record else None
+        if kind == 'gh_account' and target != 'https://github.com':
             raise ValueError('gh_account origin must be https://github.com')
         if kind == 'json_entry':
+            if 'user_field' in record and record.get('encoding') != 'basic':
+                raise ValueError('user_field requires basic encoding')
             for field in ('token_field', 'user_field'):
                 if field in record and (not isinstance(record[field], str) or not record[field]):
                     raise ValueError(f'{field} must be a non-empty string')
@@ -105,8 +118,10 @@ def validate(settings):
             raise ValueError('Feature-auth entries require a valid feature')
         kind = record.get('kind')
         if kind == 'kubeconfig':
-            if set(record) != {'kind', 'feature', 'path', 'origin'}:
+            if set(record) - {'filename'} != {'kind', 'feature', 'path', 'origin'}:
                 raise ValueError('kubeconfig import requires kind, feature, path and origin')
+            if 'filename' in record and not matches(re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}'), record['filename']):
+                raise ValueError('Kubeconfig filename must be a plain file name')
             host_path(record['path'])
             origin(record['origin'])
         elif kind == 'aws_sso_cache':
@@ -286,6 +301,9 @@ def gh_account(record, env):
         result = subprocess.run([gh, 'auth', 'token', '--hostname', 'github.com', '--user', matches[0]],
                                 env=clean, capture_output=True, text=True, timeout=15)
         if result.returncode != 0:
+            if 'unknown flag: --user' in result.stderr:
+                print('Host gh lacks account selection (--user). Upgrade gh to import this login.', file=sys.stderr)
+                return None
             raise ValueError()
         return token(result.stdout.strip())
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -324,10 +342,10 @@ def argocd_token(record):
         if 'token' in entry:
             return token(entry['token'])
         context_name = entry['cliContext']
-        config = Path(entry.get('cliConfig', path.parent / 'config')).expanduser()
-        if not config.is_absolute():
-            raise ValueError()
+        config = host_path(entry['cliConfig']) if 'cliConfig' in entry else path.parent / 'config'
         data = json_data(config)
+        if data is None:
+            return None
         context = unique(data['contexts'], 'name', context_name)
         server = context['server']
         if origin(server if '://' in server else 'https://' + server) != target:
@@ -336,7 +354,7 @@ def argocd_token(record):
         if any(configured.get(flag) not in (None, False) for flag in ('insecure', 'plain-text', 'core')):
             raise ValueError()
         user = unique(data['users'], 'name', context['user'])
-        return token(user['auth-token'])
+        return token(user['auth-token']) if 'auth-token' in user else None
     except (KeyError, TypeError, ValueError):
         raise ValueError(f'No valid ArgoCD token or CLI session for {target}; contents withheld') from None
 
@@ -365,9 +383,12 @@ def private_directory(path, base):
             child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
             os.close(descriptor)
             descriptor = child
-        yield descriptor
     except OSError:
+        if descriptor is not None:
+            os.close(descriptor)
         raise ValueError(f'Unsafe or inaccessible credential destination: {path}') from None
+    try:
+        yield descriptor
     finally:
         if descriptor is not None:
             os.close(descriptor)
@@ -403,6 +424,8 @@ def kubeconfig(record):
     try:
         if not isinstance(data, dict):
             raise ValueError()
+        if data is None:
+            return None
         context = unique(data['contexts'], 'name', data['current-context'])
         cluster = unique(data['clusters'], 'name', context['context']['cluster'])
         user = unique(data['users'], 'name', context['context']['user'])
@@ -417,8 +440,12 @@ def kubeconfig(record):
             'apiVersion': 'v1',
             'kind': 'Config',
             'current-context': context['name'],
-            'contexts': [context],
-            'clusters': [cluster],
+            'contexts': [{'name': context['name'], 'context': {
+                key: context['context'][key] for key in ('cluster', 'user', 'namespace') if key in context['context']
+            }}],
+            'clusters': [{'name': cluster['name'], 'cluster': {
+                key: details[key] for key in ('server', 'certificate-authority-data') if key in details
+            }}],
             'users': [{'name': user['name'], 'user': {'token': token(user['user']['token'])}}],
         }
         return (json.dumps(result, indent=2) + '\n').encode()
@@ -442,8 +469,10 @@ def cached_entry(directory, name):
     """Read an existing cache entry without following links; invalid entries count as absent."""
     try:
         descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-    except OSError:
-        return None, None
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ELOOP):
+            return None, None
+        raise
     try:
         with os.fdopen(descriptor, 'rb') as source:
             info = os.fstat(source.fileno())
@@ -452,7 +481,7 @@ def cached_entry(directory, name):
             content = source.read(MAX_FILE + 1)
         data = json.loads(content)
         return content, expiry(data) if isinstance(data, dict) else None
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError):
         return None, None
 
 
@@ -505,10 +534,10 @@ def prepare(root, state, env, settings):
     configured = settings.get('host_credentials') or {}
     for record in configured.get('gateway', []):
         variable = record['variable']
-        if env.get(variable):
-            continue
         if variable not in proxy_managed(root, record['feature']):
             raise ValueError(f'{variable} is not proxyManaged by feature {record["feature"]}')
+        if env.get(variable):
+            continue
         resolvers = {
             'json_entry': lambda: json_entry(record),
             'json_map': lambda: json_map(record),
@@ -519,12 +548,14 @@ def prepare(root, state, env, settings):
         value = resolvers[record['kind']]()
         if value:
             env[variable] = value
+        elif record['kind'] == 'gh_account':
+            print(f'No matching host gh login available for {variable}.', file=sys.stderr)
     for record in configured.get('feature_auth', []):
         destination = state / f'features/{record["feature"]}/auth'
         if record['kind'] == 'kubeconfig':
             content = kubeconfig(record)
             if content:
-                atomic_write(destination / 'kube/agents-dev.config', content, state)
+                atomic_write(destination / 'kube' / record.get('filename', 'agents-dev.config'), content, state)
         else:
             if not settings.get('aws_sso'):
                 raise ValueError('aws_sso_cache import requires aws_sso settings')

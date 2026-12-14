@@ -23,7 +23,7 @@ def matches_portal(value, settings):
     return (url.scheme, url.netloc, url.path.rstrip('/')) == (expected.scheme, expected.netloc, expected.path.rstrip('/'))
 
 
-def configure_aws(root, home, agents, settings):
+def configure_aws(root, home, agents, settings, *, preserve_sessions=False):
     validate_sso(settings)
     path = Path(os.environ.get('AWS_CONFIG_FILE') or home / '.aws/config').expanduser()
     source = configparser.RawConfigParser()
@@ -41,6 +41,8 @@ def configure_aws(root, home, agents, settings):
         if section == 'default' or section.startswith('profile '):
             if source.get(section, 'sso_session', fallback='') in sessions or matches_portal(source.get(section, 'sso_start_url', fallback=''), settings):
                 result[section] = {k:v for k,v in source.items(section) if k in KEYS}
+                if not preserve_sessions and source.get(section, 'sso_session', fallback='') in sessions:
+                    result[section]['sso_session'] = settings['session']
     configured_session = 'sso-session ' + settings['session']
     if sessions and not result.has_section(configured_session):
         # Keep the preset's login alias available, but preserve imported profile

@@ -68,7 +68,7 @@ sso_start_url=https://other.awsapps.com/start
             with patch.dict(os.environ, AWS_CONFIG_FILE=str(host_config)):
                 configure_aws(root / 'enclave', root, ('codex',),
                               {'start_url': 'https://nivel.awsapps.com/start',
-                               'region': 'eu-central-2', 'session': 'nivel'})
+                               'region': 'eu-central-2', 'session': 'nivel'}, preserve_sessions=True)
             import configparser
             config = configparser.RawConfigParser()
             config.read(root / 'enclave/tools/codex/jeap-aws-config')
