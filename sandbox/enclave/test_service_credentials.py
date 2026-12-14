@@ -23,3 +23,14 @@ class ServiceCredentials(unittest.TestCase):
             native.configure_service_credentials(env, "SERVICE_GITHUB_TOKEN")
         self.assertNotIn('secret',output.getvalue())
         self.assertNotIn('SERVICE_GITHUB_TOKEN',env)
+
+    def test_host_credential_selection_wins_over_the_active_gh_login(self):
+        def select_account(root, state, env, settings):
+            env['SERVICE_GITHUB_TOKEN'] = 'selected-account'
+        env = {'PATH': '/bin'}
+        with patch.object(native, 'import_plugins'), patch.object(native, 'enclave_state_root'), \
+                patch.object(native, 'prepare_host_credentials', side_effect=select_account), \
+                patch.object(native.subprocess, 'run') as run:
+            native.prepare_agent(None, 'codex', env, {'github_token_env': 'SERVICE_GITHUB_TOKEN'})
+        self.assertEqual(env['SERVICE_GITHUB_TOKEN'], 'selected-account')
+        run.assert_not_called()

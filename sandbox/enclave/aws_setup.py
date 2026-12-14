@@ -23,7 +23,7 @@ def matches_portal(value, settings):
     return (url.scheme, url.netloc, url.path.rstrip('/')) == (expected.scheme, expected.netloc, expected.path.rstrip('/'))
 
 
-def configure_aws(root, home, agents, settings):
+def configure_aws(root, home, agents, settings, *, preserve_sessions=False):
     validate_sso(settings)
     path = Path(os.environ.get('AWS_CONFIG_FILE') or home / '.aws/config').expanduser()
     source = configparser.RawConfigParser()
@@ -41,12 +41,12 @@ def configure_aws(root, home, agents, settings):
         if section == 'default' or section.startswith('profile '):
             if source.get(section, 'sso_session', fallback='') in sessions or matches_portal(source.get(section, 'sso_start_url', fallback=''), settings):
                 result[section] = {k:v for k,v in source.items(section) if k in KEYS}
-                if result[section].get('sso_session') in sessions:
+                if not preserve_sessions and source.get(section, 'sso_session', fallback='') in sessions:
                     result[section]['sso_session'] = settings['session']
     configured_session = 'sso-session ' + settings['session']
     if sessions and not result.has_section(configured_session):
-        # Keep the imported scopes/region, but use the preset's login name for
-        # profiles too: AWS caches SSO tokens by session name.
+        # Keep the preset's login alias available, but preserve imported profile
+        # session names: AWS keys the copied token cache by that exact name.
         first_session = next(s for s in result.sections() if s.startswith('sso-session '))
         result[configured_session] = dict(result[first_session])
     if not sessions:

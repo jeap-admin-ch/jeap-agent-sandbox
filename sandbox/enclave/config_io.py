@@ -45,6 +45,19 @@ def state_root():
     return root
 
 
+def enclave_state_root(env):
+    """Linux Enclave's native store root, distinct from launcher session state.
+
+    Match the pinned runtime's config/host_roots.go: relative XDG paths are
+    ignored. Use the environment passed to Enclave, without creating directories
+    here; credential writes must open them with no-follow semantics.
+    """
+    home = Path(env.get('HOME') or Path.home())
+    selected = env.get('XDG_STATE_HOME', '')
+    base = Path(selected) if selected and Path(selected).is_absolute() else home / '.local/state'
+    return base / 'enclave'
+
+
 def read_config(path, toml=False):
     try:
         text = path.read_text()

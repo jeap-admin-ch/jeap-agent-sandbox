@@ -107,7 +107,7 @@ build a container image.
 | `INSTALL/opencode/` | `CONFIG/extensions/tools/opencode/` | Replace with the V2 installation script, update check and settings template |
 | `INSTALL/nested-podman/` | `CONFIG/extensions/features/nested-podman/` | Replace with the Testcontainers feature, excluding build/Python cache directories |
 | Existing `CONFIG/config.json` and presets | `CONFIG/config.json` | Configure agent-support, dev-tools, nested-podman and explicitly selected external features (preserve explicit nested-podman opt-out) and allowed hosts; set shared authentication and other startup defaults; replace JSON atomically |
-| Merged presets | `CONFIG/session-settings.json` | Rewrite network settings excluding `allow_hosts` |
+| Merged presets | `CONFIG/session-settings.json` | Save network options, selected credential sources and other runtime settings excluding `allow_hosts` |
 | Proxy environment, host DNS and `/etc/resolv.conf` | Temporary gateway files, then `CONFIG/network.jsonc` | Update `advanced.resolvers`, preserve other existing policy fields and remove temporary files afterward |
 | `CONFIG/tools/codex/config.toml`, `CONFIG/patches/codex/config.toml` | The same files | Pre-release installations only, once: remove top-level `forced_login_method = "chatgpt"` and `cli_auth_credentials_store = "file"` lines and `tool_overrides.codex.no_api_key: true`; keep comments and all other lines; delete files that become empty; record the migration in `CONFIG/preset-state.json` |
 | Host `$AWS_CONFIG_FILE` or `~/.aws/config` | `CONFIG/tools/AGENT/jeap-aws-config` for all four agents | When `aws_sso` is selected, import only the configured portal’s metadata and set file mode `0600` |
@@ -206,7 +206,18 @@ explicitly filters the listed keys.
 ### 4.6 AWS metadata and working copy
 
 When `aws_sso` is configured, `jeap-aws-config` is regenerated for the selected
-agent. Host `~/.aws/credentials` and host SSO token caches are not copied.
+agent. Host `~/.aws/credentials` is not copied. Host SSO token caches are copied
+only when `host_credentials.feature_auth` selects `aws_sso_cache` (section 5).
+Cache imports preserve host session names. Metadata-only imports use the preset alias.
+
+| Selected credential source | Operation before launch |
+|---|---|
+| Private registry, Argo CD CLI config or curl config | Read the selected credential into the Enclave gateway environment |
+| Host GitHub CLI | Run `gh auth status` and `gh auth token --user` for the selected account |
+| Private kubeconfig | Validate and write the selected context into the shared feature auth store |
+| Host `~/.aws/sso/cache` | Copy matching portal entries into the shared feature auth store according to expiry |
+
+Ephemeral and project-scoped sessions skip both shared feature auth writes.
 
 Snapshot code: [`workspace.py`](../sandbox/enclave/workspace.py).
 
@@ -262,6 +273,14 @@ See the [file reference](enclave.md#runtime-and-persistent-state) for details.
 New snapshot paths produce new native project stores and package-cache paths.
 The OpenCode cache in section 8 avoids this only for plugin packages. It does not
 share session history or all package caches across projects.
+
+When a preset selects `host_credentials.feature_auth`, the launcher may update
+validated files below `STATE/features/NAME/auth/` before startup: the sanitized
+single-context kubeconfig below `kube/` (default `agents-dev.config`) and matching AWS SSO entries
+at `sso/cache/<sha1>.json`. An existing SSO entry is replaced only if it is missing or invalid, or if
+the host token expires later. It never copies an arbitrary host directory. Gateway imports remain in
+the Enclave process environment and native secret store rather than this auth
+directory.
 
 ## 6. Docker adapter and image build
 
