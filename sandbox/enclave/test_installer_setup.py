@@ -67,6 +67,14 @@ class InstallerSetup(unittest.TestCase):
             setup.configure_path(yes=True)
             self.assertEqual(rc.read_text(), first)
 
+    def test_doctor_reports_unavailable_fuse_and_install_can_continue(self):
+        with patch.object(setup, 'require_toml'), patch('runtime.validate_runtime'), \
+                patch('nested_setup.check_host', return_value='/usr/bin/podman'), \
+                patch('nested_setup.fuse_available', return_value=False), contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertFalse(setup.diagnose(Path('/runtime')))
+            self.assertTrue(setup.diagnose(Path('/runtime'), require_fuse=False))
+        self.assertIn('read/write access to /dev/fuse', errors.getvalue())
+
     def test_failed_diagnostic_reports_incomplete_setup(self):
         with patch('runtime.validate_runtime'), patch('nested_setup.check_host', side_effect=ValueError('missing AppArmor')):
             self.assertFalse(setup.diagnose(Path('/runtime')))

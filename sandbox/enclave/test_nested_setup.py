@@ -108,6 +108,13 @@ class SessionAdapter(unittest.TestCase):
                 self.assertIn('jeap-agent-engine', result)
                 self.assertEqual(result[-4:], ['/entrypoint.sh', 'sh', '-c', 'echo hello'][-5:])
 
+    def test_session_adds_fuse_only_when_available(self):
+        for device, accessible in ((True, True), (True, False), (False, False)):
+            with self.subTest(device=device, accessible=accessible), patch.object(Path, 'is_char_device', return_value=device), \
+                    patch('os.access', return_value=accessible):
+                result = adapt_session(self.args(), {'Entrypoint': ['/entrypoint.sh']}, 1000, 1000)
+                self.assertEqual('--device=/dev/fuse' in result, device and accessible)
+
     def test_gateway_identities_cannot_be_selected_by_engine(self):
         def mapped_ids(gateway):
             ids = set()

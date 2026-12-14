@@ -113,6 +113,19 @@ class NestedPodman(unittest.TestCase):
         finally:
             engine.close()
 
+    def test_session_refuses_vfs_before_serving_clients(self):
+        engine = session.SessionEngine(1000, 1000)
+        info = {'host': {'security': {'rootless': True}},
+                'store': {'graphRoot': str(session.ROOT / 'store'), 'graphDriverName': 'vfs'}}
+        with patch.object(Path, 'is_char_device', return_value=True), patch.object(session.os, 'access', return_value=True), \
+                patch.object(subprocess, 'check_output', return_value=json.dumps(info)) as probe, \
+                patch.object(subprocess, 'Popen') as service:
+            with self.assertRaisesRegex(ValueError, 'Unexpected engine storage'):
+                engine.activate()
+            self.assertIn('--storage-driver=overlay', probe.call_args.args[0])
+            self.assertIn('--storage-opt=overlay.mount_program=/usr/bin/fuse-overlayfs', probe.call_args.args[0])
+            service.assert_not_called()
+
     def test_failed_test_still_cleans_engine_and_returns_exit_code(self):
         engine = Mock()
         with patch.object(runner, 'preflight', return_value={}), \

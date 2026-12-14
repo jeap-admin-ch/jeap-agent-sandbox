@@ -65,6 +65,10 @@ def needs_private_toolchain():
     return False
 
 
+def fuse_available():
+    return Path('/dev/fuse').is_char_device() and os.access('/dev/fuse', os.R_OK | os.W_OK)
+
+
 def check_host():
     from install_container_tools import podman as managed_podman
     managed = managed_podman()
@@ -163,6 +167,9 @@ def adapt_session(args, image_config, uid, gid):
         'type=bind', 'src=' + str(HERE / 'nested-podman/session.py'),
         'dst=/run/jeap-session.py', 'readonly'])
     options += ['--mount', mount.getvalue()]
+    # Keep sessions usable for non-container work on hosts without FUSE.
+    if fuse_available():
+        options.append('--device=/dev/fuse')
     options += ['--user=0:0', '--http-proxy=false', '--cap-drop=ALL', '--cap-add=' + CAPS,
                 '--label=jeap.private-engine=1',
                 '--device=/dev/net/tun', '--security-opt=no-new-privileges',

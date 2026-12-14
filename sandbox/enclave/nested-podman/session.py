@@ -83,7 +83,8 @@ class SessionEngine:
         self.process = self.log = self.listener = None
         self.connections = set()
         self.command = ['podman', '--remote=false', '--root', str(ROOT / 'store'),
-                        '--runroot', str(ROOT / 'runroot'), '--storage-driver=vfs',
+                        '--runroot', str(ROOT / 'runroot'), '--storage-driver=overlay',
+                        '--storage-opt=overlay.mount_program=/usr/bin/fuse-overlayfs',
                         '--cgroup-manager=cgroupfs', '--events-backend=file']
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(('DOCKER_', 'CONTAINER_', 'CONTAINERS_', '_CONTAINERS_',
@@ -118,11 +119,15 @@ class SessionEngine:
                 raise RuntimeError('Session is closing')
             endpoint = ROOT / 'runtime/api.sock'
             if self.process is None:
+                if not Path('/dev/fuse').is_char_device():
+                    raise RuntimeError('Private Overlay store requires read/write host access to /dev/fuse.')
+                if not os.access('/usr/bin/fuse-overlayfs', os.X_OK):
+                    raise RuntimeError('Private Overlay store requires fuse-overlayfs. Rebuild the sandbox image.')
                 info = json.loads(subprocess.check_output([*self.command, 'info', '--format=json'],
                                                          env=self.env, text=True, timeout=20))
                 if (not info['host']['security']['rootless']
                         or info['store']['graphRoot'] != str(ROOT / 'store')
-                        or info['store']['graphDriverName'] != 'vfs'):
+                        or info['store']['graphDriverName'] != 'overlay'):
                     raise ValueError('Unexpected engine storage or privileges')
                 self.log = (ROOT / 'service.log').open('w')
                 self.process = subprocess.Popen([*self.command, 'system', 'service', '--time=0',

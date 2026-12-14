@@ -125,6 +125,8 @@ class Engine:
                               text=True, timeout=timeout)
 
     def start(self):
+        print('Legacy standalone engine: using VFS because the supervised session endpoint is absent. '
+              'VFS copies parent layers and can consume substantially more disk space.', file=sys.stderr)
         (self.root / 'runtime').mkdir(mode=0o700)
         (self.root / 'storage.conf').write_text(
             '[storage]\ndriver = "vfs"\n'

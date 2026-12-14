@@ -159,9 +159,9 @@ def configure_path(yes=False):
     print('For this terminal, run: ' + line)
 
 
-def diagnose(runtime):
+def diagnose(runtime, *, require_fuse=True):
     from runtime import validate_runtime
-    from nested_setup import check_host
+    from nested_setup import check_host, fuse_available
     try:
         require_toml()
         validate_runtime(runtime)
@@ -169,6 +169,10 @@ def diagnose(runtime):
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print('Host is not ready: ' + str(error), file=sys.stderr)
         return False
-    print('Host checks passed: Enclave binary, rootless Podman, Netavark, UID/GID mappings, AppArmor and /dev/net/tun.')
+    if not fuse_available():
+        print('Container tests require read/write access to /dev/fuse. Ordinary agent sessions are available.',
+              file=sys.stderr)
+        return not require_fuse
+    print('Host checks passed: Enclave binary, rootless Podman, Netavark, UID/GID mappings, AppArmor, /dev/net/tun and /dev/fuse.')
     print('Podman: ' + podman)
     return True

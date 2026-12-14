@@ -343,6 +343,7 @@ images with:
 
 ```sh
 ~/.local/lib/jeap-agent-sandbox/container-tools/bin/podman system df
+~/.local/lib/jeap-agent-sandbox/container-tools/bin/podman images --filter dangling=true
 ~/.local/lib/jeap-agent-sandbox/container-tools/bin/podman image prune
 ```
 
