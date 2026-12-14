@@ -166,8 +166,11 @@ Each source contains a JSON object or a non-empty list of preset objects, for ex
 ```
 
 The built-in `DEFAULT` is always applied first; external sources and objects
-are then merged in the given order. `allow_hosts`, `direct_hosts`
-and `direct_ports` are combined without duplicates; the last specified `upstream_proxy_env`,
+are then merged in the given order. `allow_hosts`, `direct_hosts`,
+`direct_ports` and both `host_credentials` lists are combined; host lists remove
+duplicates, while credential providers retain their declared order. For the same
+variable, gateway providers are tried in that order: the first one that yields a
+value wins, and later ones only act as fallbacks. The last specified `upstream_proxy_env`,
 `organization` (a descriptive string), `development_profile`, `host_ca_bundle`, `aws_sso` and
 `github_token_env` win. `extensions` merges by feature name; the last path wins.
 An empty proxy variable name disables the upstream proxy. Omitted fields preserve
@@ -278,13 +281,30 @@ original file, becomes the build secret and the read-only runtime mount. Files
 without certificates, such as private keys, are rejected. Missing explicit files
 fail instead of disabling TLS verification. Configure VM-specific paths in the external preset.
 
-`aws_sso` enables metadata-only import for the specified HTTPS portal; it does not
+`aws_sso` enables metadata-only import for the specified HTTPS portal; host SSO
+token caches are copied only when `host_credentials.feature_auth` selects
+`aws_sso_cache`. Imported profiles keep the host's `sso_session` name; renew
+their sandbox logins with `aws sso login --profile PROFILE`. It does not
 install AWS CLI or create an auth store. The selected feature supplies those.
 `github_token_env` enables fallback from host `gh auth token --hostname github.com`
-into the named `*_TOKEN` or `*_PAT` variable, if not already set. The feature must
+into the named `*_TOKEN` or `*_PAT` variable, if neither the environment nor a
+`host_credentials` provider such as `gh_account` has set it. The feature must
 declare that variable as a gateway-managed credential; the launcher does not
 make it a container environment variable automatically. Never store token values
 in presets.
+
+`host_credentials` refreshes explicitly selected host logins before each session.
+Gateway providers can read private JSON login registries, one-token curl
+configuration or a named host `gh` account, but only into a variable declared
+`proxyManaged` by the selected feature. Feature-auth providers can sanitize a
+dedicated token kubeconfig or copy AWS SSO cache entries for the configured
+portal into that feature's private auth store. Missing sources, entries and
+`gh` accounts preserve existing sandbox logins, and registry entries for other
+origins are ignored; malformed or broadly readable sources and ambiguous or
+invalid selections fail closed. These imports
+never run commands supplied by the preset. See
+[Validated host credential imports](development.md#2-define-the-preset) for the
+formats and examples.
 
 ### Reconfiguration
 
@@ -478,8 +498,9 @@ for changes to the core sandbox; run `init` after updating an external bundle.
 
 The AWS import allows only configured-portal SSO metadata: session, start URL, SSO region,
 registration scopes, account ID, role name, region and output format. Static keys,
-`credential_process`, other SSO portals, host `~/.aws/credentials` and host SSO
-caches are not copied. If no matching SSO session exists, only the configured session
+`credential_process`, other SSO portals and host `~/.aws/credentials` are not copied.
+Host SSO caches are copied only when `host_credentials.feature_auth` selects
+`aws_sso_cache`, and then only the entries of the configured portal. If no matching SSO session exists, only the configured session
 template is generated; the account and role still need to be selected.
 
 ### Runtime and persistent state
@@ -495,7 +516,7 @@ template is generated; the account and role still need to be selected.
 | `~/.local/state/enclave/projects/<hash>/<agent>/config-store/<key>/` | Enclave configuration, agent state and possibly history | Native runtime files; prefer `tools/`/`patches/` for permanent settings |
 | `~/.local/state/enclave/projects/<hash>/<agent>/env/` | Real secret/pass-env values persisted by Enclave | Host only; do not commit or edit as a normal configuration template |
 | `~/.local/state/enclave/tools/<agent>/auth/default/` | Shared agent logins; different identity with `--auth-name` | Manage through normal agent login/logout, not by manually editing during active sessions |
-| `~/.local/state/enclave/features/NAME/auth/` | Shared AWS configuration, `sso/cache/`, `cli/cache/`, `host-config.sha256`, `setup.lock` | Shared across agents/projects with `auth_scope: shared` and without `--ephemeral`; do not manually edit token or management files |
+| `~/.local/state/enclave/features/NAME/auth/` | Shared AWS configuration, `sso/cache/`, `cli/cache/`, `host-config.sha256`, `setup.lock`, an imported `kube/agents-dev.config` | Shared across agents/projects with `auth_scope: shared` and without `--ephemeral`; do not manually edit token or management files |
 | Container: `~/.aws/config`, `~/.aws/sso`, `~/.aws/cli` | Optional feature-store links; local files without a shared store | Change profiles through `aws configure` or host metadata. Use AWS CLI for SSO login/logout |
 | Container: PAT placeholder files, `~/.cache/jeap-host-ca.pem` | Feature hooks create them at startup; CA includes Enclave and host trust | Session files; always change real PATs at the host source |
 | `~/.cache/jeap-agent-sandbox/opencode-plugins/<source-key>/` | Docker adapter mounts this as the OpenCode package cache | Reused for starts from the same original directory, including new snapshots; respects `XDG_CACHE_HOME` and native `--no-cache` |
