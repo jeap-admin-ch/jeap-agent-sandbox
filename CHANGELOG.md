@@ -7,11 +7,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.5.0] - 2026-12-15
 
-### Changed
+### Breaking changes
 
 - Private Podman sessions use Overlay to avoid copying parent layers for each
   image layer. Container tests require read/write access to `/dev/fuse`.
-  Rebuild existing sandbox images to install `fuse-overlayfs` after upgrading.
+  After upgrading, run `jeap-agent-sandbox <agent> --rebuild` (for example,
+  `jeap-agent-sandbox codex --rebuild`) to install `fuse-overlayfs`. Hosts without
+  usable FUSE can still run ordinary agent sessions.
+
+### Changed
+
 - `jeap-agent-sandbox doctor` exits with status 1 when `/dev/fuse` is not
   accessible. The installer still completes, and ordinary agent sessions remain
   available.

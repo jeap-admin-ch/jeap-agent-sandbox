@@ -2,6 +2,7 @@
 """Supervise one agent and its lazily activated, namespace-local Podman API."""
 import argparse
 import ctypes
+import errno
 import json
 import os
 import pwd
@@ -15,8 +16,9 @@ import sys
 import threading
 import time
 
-FUSE_HINT = ('Grant read/write access to /dev/fuse on the host, check it with '
-             '`jeap-agent-sandbox doctor` and start a new session.')
+FUSE_HINT = ('Run `jeap-agent-sandbox doctor` to check host access. If it passes, check /dev/fuse '
+             'permissions for the mapped session identity: the host user may have access only through '
+             'a supplementary group. Start a new session after correcting permissions.')
 ROOT = Path('/tmp/jeap-nested-engine')
 ENDPOINT = ROOT / 'client.sock'
 # Keep equal to runner.ENGINE_PROFILE_LABELS; the stack with "unconfined" is the same policy.
@@ -84,10 +86,12 @@ def overlay_prerequisite_error():
     try:
         fuse.open('r+b', buffering=0).close()
     except OSError as error:
+        if error.errno not in (errno.EACCES, errno.EPERM, errno.ENOENT):
+            raise
         return (f'Private Overlay store cannot open /dev/fuse for reading and writing inside the session: '
                 f'{error}. ' + FUSE_HINT)
     if not os.access('/usr/bin/fuse-overlayfs', os.X_OK):
-        return 'Private Overlay store requires fuse-overlayfs. Rebuild the sandbox image.'
+        return 'Private Overlay store requires fuse-overlayfs. Rebuild the sandbox image with `jeap-agent-sandbox <agent> --rebuild`.'
     return None
 
 
@@ -102,9 +106,25 @@ def reject(client, message):
             if not data:
                 break
             request += data
+        headers, _, received_body = request.partition(b'\r\n\r\n')
+        payload = b'' if headers.startswith(b'HEAD ') else body
         client.sendall(b'HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\n'
-                       b'Content-Length: ' + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + body)
+                       b'Content-Length: ' + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + payload)
         client.shutdown(socket.SHUT_WR)
+        # Let a client still writing its upload finish and read the error response.
+        length = re.search(rb'(?im)^content-length:[ \t]*([0-9]{1,19})[ \t]*\r?$', headers)
+        streamed = re.search(rb'(?im)^transfer-encoding:', headers)
+        remaining = int(length[1]) - len(received_body) if length else 0
+        deadline = time.monotonic() + 2
+        while streamed or remaining > 0:
+            timeout = deadline - time.monotonic()
+            if timeout <= 0:
+                break
+            client.settimeout(timeout)
+            chunk = client.recv(65536 if streamed else min(65536, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
     except OSError:
         pass
 

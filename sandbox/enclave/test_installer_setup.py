@@ -76,6 +76,7 @@ class InstallerSetup(unittest.TestCase):
             self.assertTrue(setup.diagnose(Path('/runtime'), require_fuse=False))
         self.assertIn('not ready for container tests', errors.getvalue())
         self.assertIn('Podman: /usr/bin/podman', output.getvalue())
+        self.assertIn('AppArmor and /dev/net/tun', output.getvalue())
 
     def test_failed_diagnostic_reports_incomplete_setup(self):
         with patch('runtime.validate_runtime'), patch('nested_setup.check_host', side_effect=ValueError('missing AppArmor')):

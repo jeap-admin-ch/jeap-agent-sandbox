@@ -95,7 +95,7 @@ def stop_process(process):
         process.wait(timeout=10)
 
 
-def api_ready(endpoint):
+def api_ready(endpoint, *, supervised=False):
     connection = http.client.HTTPConnection('localhost', timeout=1)
     try:
         connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -104,7 +104,7 @@ def api_ready(endpoint):
         connection.request('GET', '/_ping')
         response = connection.getresponse()
         body = response.read()
-        if response.status == 500:
+        if supervised and response.status == 500:
             try:
                 message = json.loads(body)['message']
             except (ValueError, KeyError, TypeError):
@@ -213,12 +213,12 @@ def main(argv=None):
                           'access to /dev/fuse on the host, check it with `jeap-agent-sandbox doctor` '
                           'and start a new session.')
         if not os.access('/usr/bin/fuse-overlayfs', os.X_OK):
-            raise Blocked('The private Overlay store requires fuse-overlayfs. Rebuild the sandbox image.')
+            raise Blocked('The private Overlay store requires fuse-overlayfs. Rebuild the sandbox image with `jeap-agent-sandbox <agent> --rebuild`.')
         endpoint = Path('/tmp/jeap-nested-engine/client.sock')
         # The first request activates the supervised engine, which can need time
         # for initial storage setup. No second engine or user namespace is made.
         deadline = time.monotonic() + 40
-        while not api_ready(endpoint):
+        while not api_ready(endpoint, supervised=True):
             if time.monotonic() >= deadline:
                 raise Blocked('The private session engine did not become ready.')
             time.sleep(0.2)

@@ -1,4 +1,6 @@
 import contextlib
+import errno
+import http.client
 import importlib.util
 import io
 import json
@@ -145,6 +147,30 @@ class NestedPodman(unittest.TestCase):
                 probe.assert_not_called()
                 service.assert_not_called()
 
+    def test_transient_fuse_failure_is_retried(self):
+        engine = session.SessionEngine(1000, 1000)
+        failure = OSError(errno.EMFILE, 'Too many open files')
+        with patch.object(Path, 'is_char_device', return_value=True), \
+                patch.object(Path, 'open', side_effect=[failure, Mock()]), \
+                patch.object(session.os, 'access', return_value=True), \
+                patch.object(subprocess, 'check_output', side_effect=subprocess.TimeoutExpired('info', 20)) as info:
+            with self.assertRaises(OSError) as first:
+                engine.activate()
+            self.assertEqual(first.exception.errno, errno.EMFILE)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                engine.activate()
+            info.assert_called_once()
+
+    def test_legacy_readiness_retries_json_error(self):
+        with patch.object(runner.http.client, 'HTTPConnection') as connection, patch.object(socket, 'socket'):
+            response = connection.return_value.getresponse.return_value
+            response.status = 500
+            response.read.return_value = b'{"message":"starting"}'
+            self.assertFalse(runner.api_ready('/legacy.sock'))
+            response.status = 200
+            response.read.return_value = b'OK'
+            self.assertTrue(runner.api_ready('/legacy.sock'))
+
     def test_session_reports_missing_fuse_once_without_rechecking(self):
         engine = session.SessionEngine(1000, 1000)
         stderr = io.StringIO()
@@ -172,7 +198,7 @@ class NestedPodman(unittest.TestCase):
                 server = threading.Thread(target=lambda: engine.forward(listener.accept()[0]))
                 server.start()
                 with self.assertRaisesRegex(runner.Blocked, 'cannot open /dev/fuse.*jeap-agent-sandbox doctor'):
-                    runner.api_ready(endpoint)
+                    runner.api_ready(endpoint, supervised=True)
                 server.join(5)
 
     def test_supervised_runner_reports_missing_fuse_without_waiting(self):
@@ -224,6 +250,40 @@ class NestedPodman(unittest.TestCase):
 
 
 class EngineRelay(unittest.TestCase):
+    def test_head_error_has_no_response_body(self):
+        server, client = socket.socketpair()
+        with server, client:
+            client.sendall(b'HEAD /_ping HTTP/1.1\r\nHost: localhost\r\n\r\n')
+            session.reject(server, 'missing helper')
+            with client.makefile('rb') as stream:
+                headers, body = stream.read().split(b'\r\n\r\n')
+        self.assertIn(b'500 Internal Server Error', headers)
+        self.assertEqual(body, b'')
+
+    def test_uploading_http_client_receives_error(self):
+        for chunked in (False, True):
+            with self.subTest(chunked=chunked):
+                server, client = socket.socketpair()
+                def serve():
+                    with server:
+                        session.reject(server, 'missing helper')
+                thread = threading.Thread(target=serve)
+                thread.start()
+                try:
+                    client.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
+                    client.settimeout(5)
+                    with contextlib.closing(http.client.HTTPConnection('localhost')) as connection:
+                        connection.sock = client
+                        data = b'x' * (1024 * 1024)
+                        connection.request('POST', '/images/load', [data] if chunked else data, encode_chunked=chunked)
+                        response = connection.getresponse()
+                        self.assertEqual(response.status, 500)
+                        self.assertEqual(json.loads(response.read()), {'message': 'missing helper'})
+                finally:
+                    client.close()
+                    thread.join(5)
+                self.assertFalse(thread.is_alive())
+
     def test_client_reusing_a_connection_closed_by_the_engine_is_not_reported(self):
         client, relay_client = socket.socketpair()
         relay_upstream, engine = socket.socketpair()

@@ -130,6 +130,7 @@ the agent general host access or unrestricted internet access.
 | Gateway service tokens | Send requests containing placeholders; the gateway substitutes real tokens for matching destinations | The gateway holds the real values. Permitted service operations still have the authority granted by those tokens. |
 | Agent logins and AWS credentials | Use credentials exposed by configured auth stores or mounts | These can be readable by the agent and are separate from gateway-held tokens. Only expose credentials needed for the session. |
 | CPU, RAM and disk | Run agent tools and test workloads | These can exhaust resources. Configure limits on the outer session; nested cgroups are disabled. |
+| FUSE device | Open the exposed `/dev/fuse` when device permissions allow | The agent shares the device with the supervisor. Mount operations remain subject to kernel capability checks, AppArmor and seccomp. |
 | Linux kernel | Use the syscalls permitted by the security profiles | A reachable kernel or runtime vulnerability could break container isolation. Rootless operation, AppArmor and seccomp reduce exposure; a dedicated VM adds a separate virtualization boundary to the physical host. |
 
 “Optional credential mounts” in the diagram means configuration-dependent.
@@ -158,8 +159,9 @@ jeap-agent-sandbox opencode
 Inside the session, run your project's usual tests, such as `mvn test` or
 `./gradlew test`. `DOCKER_HOST` already points to the session's private socket;
 there is no extra feature flag or host Docker socket to configure.
-The image includes Debian's Docker CLI and Compose plugin, so Spring Boot can
-run `docker compose` against the same private engine. For the tested Compose stack, see [Scope and validation](#scope-and-validation).
+The image includes Debian's Docker CLI and Compose plugin. The tested Spring Boot
+stack pulled its images and created its containers, then failed during network
+setup. See [Scope and validation](#scope-and-validation).
 
 For diagnostics or the bundled PostgreSQL test:
 
@@ -270,7 +272,7 @@ allocates both ranges without changing other accounts' mappings.
 | Rootless UID/GID mapping | Namespace root maps to an unprivileged subordinate host ID. The agent keeps the host UID/GID for mounted file ownership. |
 | Capabilities | The supervisor has a fixed namespace-local allowlist; the agent has empty effective and bounding sets. These capabilities do not grant host or gateway-network authority. |
 | AppArmor | `jeap-agent-engine` restricts mounts and `pivot_root` to the private engine tree plus required runtime operations, and protects sensitive kernel interfaces. |
-| Seccomp | Only listed syscalls are allowed; `clone3` is blocked. |
+| Seccomp | The session filter allows `chroot` based on the container capabilities at filter creation. The agent inherits that filter, but the kernel requires `CAP_SYS_CHROOT` for the call to succeed. `clone3` is blocked. |
 | No new privileges | `no-new-privileges` prevents gaining privileges through exec, including setuid binaries. |
 | Mounts | Only selected host paths are exposed. The trusted supervisor script is mounted read-only. |
 | Engine separation | No host engine sockets are mounted. Inherited engine variables are cleared, `--remote=false` is forced, and the inner engine uses its own Overlay store. |
@@ -342,7 +344,7 @@ capability. The agent starts with an empty capability bounding set.
 Each standard session uses Podman's `overlay` driver with
 `/usr/bin/fuse-overlayfs`. Image layers store their own changes, and each
 container adds a writable layer. The host must expose a readable and writable
-`/dev/fuse`. Rebuild older sandbox images to install the helper. The host diagnostic checks launcher access. The supervisor opens
+`/dev/fuse`. Run `jeap-agent-sandbox <agent> --rebuild` on the host to update older images. The host diagnostic checks launcher access. The supervisor opens
 the device for reading and writing inside the session before starting the API. An unavailable
 helper or a failed mount stops the private engine operation. If the device or
 the helper is missing, the engine answers every Docker API request with that
