@@ -413,7 +413,7 @@ in the image.
 | OpenCode package cache | Retained across new snapshot sessions from the same source directory |
 | Outer images and build caches | Retained in the selected backend store until explicit cleanup |
 | `~/.local/lib/jeap-agent-sandbox/container-tools/` | Private host toolchain, configuration and outer Podman image store; retained across sessions |
-| `/tmp/jeap-nested-engine/` inside the session | Private inner API socket and VFS store; discarded when the session ends |
+| `/tmp/jeap-nested-engine/` inside the session | Private inner API socket and Overlay store; discarded when the session ends |
 | `/etc/apparmor.d/jeap-agent-engine` | Installed by host setup; retained and loaded on reboot |
 
 `--background` skips automatic final patch export. `--mount-workspace` skips both

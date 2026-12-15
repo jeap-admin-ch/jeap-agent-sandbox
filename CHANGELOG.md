@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-15
+
+### Breaking changes
+
+- Private Podman sessions use Overlay to avoid copying parent layers for each
+  image layer. Container tests require read/write access to `/dev/fuse`.
+  After upgrading, run `jeap-agent-sandbox <agent> --rebuild` (for example,
+  `jeap-agent-sandbox codex --rebuild`) to install `fuse-overlayfs`. Hosts without
+  usable FUSE can still run ordinary agent sessions.
+
+### Changed
+
+- `jeap-agent-sandbox doctor` exits with status 1 when `/dev/fuse` is not
+  accessible. The installer still completes, and ordinary agent sessions remain
+  available.
+- The session seccomp profile allows `chroot` for the existing `CAP_SYS_CHROOT`
+  capability, which Podman's image extraction can use. The agent still runs
+  with an empty capability set.
+
+### Added
+
+- Container clients receive an actionable error when the private engine cannot
+  access `/dev/fuse` or find `fuse-overlayfs`.
+- Documentation for removing superseded, tagged sandbox images from the private
+  Podman store.
+
 ## [0.4.0] - 2026-12-11
 
 ### Added

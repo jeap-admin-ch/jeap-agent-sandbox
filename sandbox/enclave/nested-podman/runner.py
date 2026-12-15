@@ -95,7 +95,7 @@ def stop_process(process):
         process.wait(timeout=10)
 
 
-def api_ready(endpoint):
+def api_ready(endpoint, *, supervised=False):
     connection = http.client.HTTPConnection('localhost', timeout=1)
     try:
         connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -103,7 +103,15 @@ def api_ready(endpoint):
         connection.sock.connect(str(endpoint))
         connection.request('GET', '/_ping')
         response = connection.getresponse()
-        return response.status == 200 and response.read() == b'OK'
+        body = response.read()
+        if supervised and response.status == 500:
+            try:
+                message = json.loads(body)['message']
+            except (ValueError, KeyError, TypeError):
+                message = None
+            if message:
+                raise Blocked(message)
+        return response.status == 200 and body == b'OK'
     except OSError:
         return False
     finally:
@@ -125,6 +133,8 @@ class Engine:
                               text=True, timeout=timeout)
 
     def start(self):
+        print('Legacy standalone engine: using VFS because the supervised session endpoint is absent. '
+              'VFS copies parent layers and can consume substantially more disk space.', file=sys.stderr)
         (self.root / 'runtime').mkdir(mode=0o700)
         (self.root / 'storage.conf').write_text(
             '[storage]\ndriver = "vfs"\n'
@@ -198,11 +208,17 @@ def main(argv=None):
     report = preflight()
     print('Outer sandbox prerequisites: ' + json.dumps(report), file=sys.stderr)
     if os.environ.get('DOCKER_HOST') == 'unix:///tmp/jeap-nested-engine/client.sock':
+        if not Path('/dev/fuse').is_char_device():
+            raise Blocked('The private Overlay store requires /dev/fuse inside the session. Grant read/write '
+                          'access to /dev/fuse on the host, check it with `jeap-agent-sandbox doctor` '
+                          'and start a new session.')
+        if not os.access('/usr/bin/fuse-overlayfs', os.X_OK):
+            raise Blocked('The private Overlay store requires fuse-overlayfs. Rebuild the sandbox image with `jeap-agent-sandbox <agent> --rebuild`.')
         endpoint = Path('/tmp/jeap-nested-engine/client.sock')
         # The first request activates the supervised engine, which can need time
         # for initial storage setup. No second engine or user namespace is made.
         deadline = time.monotonic() + 40
-        while not api_ready(endpoint):
+        while not api_ready(endpoint, supervised=True):
             if time.monotonic() >= deadline:
                 raise Blocked('The private session engine did not become ready.')
             time.sleep(0.2)

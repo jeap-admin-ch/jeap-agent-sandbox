@@ -9,7 +9,7 @@ import runpy
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import installer_setup as setup
 import native
@@ -66,6 +66,17 @@ class InstallerSetup(unittest.TestCase):
             first = rc.read_text()
             setup.configure_path(yes=True)
             self.assertEqual(rc.read_text(), first)
+
+    def test_doctor_reports_unavailable_fuse_and_install_can_continue(self):
+        with patch.object(setup, 'require_toml'), patch('runtime.validate_runtime'), \
+                patch('nested_setup.check_host', return_value='/usr/bin/podman'), \
+                patch('nested_setup.fuse_available', return_value=False), contextlib.redirect_stderr(io.StringIO()) as errors, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(setup.diagnose(Path('/runtime')))
+            self.assertTrue(setup.diagnose(Path('/runtime'), require_fuse=False))
+        self.assertIn('not ready for container tests', errors.getvalue())
+        self.assertIn('Podman: /usr/bin/podman', output.getvalue())
+        self.assertIn('AppArmor and /dev/net/tun', output.getvalue())
 
     def test_failed_diagnostic_reports_incomplete_setup(self):
         with patch('runtime.validate_runtime'), patch('nested_setup.check_host', side_effect=ValueError('missing AppArmor')):
@@ -280,7 +291,7 @@ class InstallerRun(GitFixture):
         self.assertEqual(os.readlink(home / '.local/bin/enclave'), str(foreign))
         self.assertTrue((home / '.local/bin/jeap-agent-sandbox').is_symlink())
         run.assert_called_once()
-        diagnose.assert_called_once()
+        diagnose.assert_called_once_with(ANY, require_fuse=False)
 
     def test_foreign_launcher_command_stops_before_any_link_changes(self):
         runtime = self.base / 'verified-runtime'

@@ -41,7 +41,7 @@ flowchart TB
                 CS["client.sock · Docker-compatible API"]
                 RS["runtime/api.sock · private"]
                 ENG["Inner Podman · rootless · same User NS A"]
-                STORE[("Private VFS store")]
+                STORE[("Private Overlay store")]
                 NAT["slirp4netns · user-space NAT"]
                 SEC["AppArmor · Seccomp · NoNewPrivs · restricted capabilities"]
                 SUP -->|Starts unprivileged| AG
@@ -130,6 +130,7 @@ the agent general host access or unrestricted internet access.
 | Gateway service tokens | Send requests containing placeholders; the gateway substitutes real tokens for matching destinations | The gateway holds the real values. Permitted service operations still have the authority granted by those tokens. |
 | Agent logins and AWS credentials | Use credentials exposed by configured auth stores or mounts | These can be readable by the agent and are separate from gateway-held tokens. Only expose credentials needed for the session. |
 | CPU, RAM and disk | Run agent tools and test workloads | These can exhaust resources. Configure limits on the outer session; nested cgroups are disabled. |
+| FUSE device | Open the exposed `/dev/fuse` when device permissions allow | The agent shares the device with the supervisor. Mount operations remain subject to kernel capability checks, AppArmor and seccomp. |
 | Linux kernel | Use the syscalls permitted by the security profiles | A reachable kernel or runtime vulnerability could break container isolation. Rootless operation, AppArmor and seccomp reduce exposure; a dedicated VM adds a separate virtualization boundary to the physical host. |
 
 “Optional credential mounts” in the diagram means configuration-dependent.
@@ -158,8 +159,9 @@ jeap-agent-sandbox opencode
 Inside the session, run your project's usual tests, such as `mvn test` or
 `./gradlew test`. `DOCKER_HOST` already points to the session's private socket;
 there is no extra feature flag or host Docker socket to configure.
-The image includes Debian's Docker CLI and Compose plugin, so Spring Boot can
-run `docker compose` against the same private engine.
+The image includes Debian's Docker CLI and Compose plugin. The tested Spring Boot
+stack pulled its images and created its containers, then failed during network
+setup. See [Scope and validation](#scope-and-validation).
 
 For diagnostics or the bundled PostgreSQL test:
 
@@ -188,6 +190,8 @@ session adapter; use `jeap-agent-sandbox` for the standard feature.
 Use the guided installer or `./install` from a source checkout. A compatible
 host installation needs rootless Podman 5+, Netavark 1.7+, x86-64 Linux,
 `newuidmap`/`newgidmap`, `slirp4netns`, `iptables`, AppArmor and `/dev/net/tun`.
+Container tests additionally need read and write access to `/dev/fuse`; the
+installer completes without it, and `jeap-agent-sandbox doctor` reports it.
 If a compatible Podman installation is unavailable, the installer provisions a
 pinned private toolchain under `~/.local/lib/jeap-agent-sandbox/container-tools/`.
 It uses its own image/container store and does not migrate the system Podman store.
@@ -268,10 +272,10 @@ allocates both ranges without changing other accounts' mappings.
 | Rootless UID/GID mapping | Namespace root maps to an unprivileged subordinate host ID. The agent keeps the host UID/GID for mounted file ownership. |
 | Capabilities | The supervisor has a fixed namespace-local allowlist; the agent has empty effective and bounding sets. These capabilities do not grant host or gateway-network authority. |
 | AppArmor | `jeap-agent-engine` restricts mounts and `pivot_root` to the private engine tree plus required runtime operations, and protects sensitive kernel interfaces. |
-| Seccomp | Only listed syscalls are allowed; `clone3` is blocked. |
+| Seccomp | The session filter allows `chroot` based on the container capabilities at filter creation. The agent inherits that filter, but the kernel requires `CAP_SYS_CHROOT` for the call to succeed. `clone3` is blocked. |
 | No new privileges | `no-new-privileges` prevents gaining privileges through exec, including setuid binaries. |
 | Mounts | Only selected host paths are exposed. The trusted supervisor script is mounted read-only. |
-| Engine separation | No host engine sockets are mounted. Inherited engine variables are cleared, `--remote=false` is forced, and the inner engine uses its own VFS store. |
+| Engine separation | No host engine sockets are mounted. Inherited engine variables are cleared, `--remote=false` is forced, and the inner engine uses its own Overlay store. |
 
 Missing prerequisites abort startup. Privileged sessions and conflicting
 AppArmor/seccomp profiles are rejected. The runner also refuses to run if
@@ -316,7 +320,7 @@ The supervisor then:
    `CapEff=0`, `CapBnd=0` and `NoNewPrivs=1`. `podman exec` sessions use the
    same path.
 4. On the first API connection, runs `podman info` and checks for rootless mode,
-   the expected `graphRoot` and the VFS driver. Only then does it start
+   the expected `graphRoot` and the Overlay driver. Only then does it start
    `podman system service` on `runtime/api.sock` (not reachable by the agent) and
    relay the raw byte stream between both sockets.
 5. On exit, closes the listener and all connections, stops the engine, runs
@@ -327,9 +331,68 @@ The supervisor therefore manages the lifecycle. It performs no request filtering
 anyone who can use `client.sock` controls this session's inner containers.
 
 Ryuk, container reuse and Testcontainers' generic startup checks are disabled.
-The supervisor performs engine checks and cleanup; the private VFS store is not
+The supervisor performs engine checks and cleanup; the private Overlay store is not
 reused. A hard kill of the outer session terminates its inner PID namespace.
 Native Enclave supervises the gateway lifecycle.
+
+## Storage and diagnostics
+
+For image extraction, Podman 5.4 can fall back from `pivot_root` to `chroot`.
+The seccomp profile permits that syscall for the existing `CAP_SYS_CHROOT`
+capability. The agent starts with an empty capability bounding set.
+
+Each standard session uses Podman's `overlay` driver with
+`/usr/bin/fuse-overlayfs`. Image layers store their own changes, and each
+container adds a writable layer. The host must expose a readable and writable
+`/dev/fuse`. Run `jeap-agent-sandbox <agent> --rebuild` on the host to update older images. The host diagnostic checks launcher access. The supervisor opens
+the device for reading and writing inside the session before starting the API. An unavailable
+helper or a failed mount stops the private engine operation. If the device or
+the helper is missing, the engine answers every Docker API request with that
+cause, and the in-session diagnostics report it. There is no automatic retry
+with VFS.
+
+Inside the session, inspect the running engine:
+
+```sh
+podman --remote --url "$DOCKER_HOST" info --format '{{.Store.GraphDriverName}} {{.Store.GraphOptions}}'
+```
+
+On the host, use the sandbox's Podman and the session container ID to include
+files owned by subordinate IDs. The paths below apply to the default private
+toolchain. With a compatible system Podman, set `sandbox_podman` to the binary
+that `jeap-agent-sandbox doctor` prints after `Podman:`, and pass the store that
+`"$sandbox_podman" info --format '{{.Store.GraphRoot}}'` reports to `df`.
+The `session_id` lookup expects exactly one running session; with several, pick
+the ID of the session under test from
+`"$sandbox_podman" ps --filter label=jeap.private-engine=1`. Run the `df` and
+`system df` commands before the test and repeat them during and after it.
+Measure the private store after engine activation and before closing the
+session:
+
+```sh
+sandbox_podman=~/.local/lib/jeap-agent-sandbox/container-tools/bin/podman
+session_id=$("$sandbox_podman" ps -q --filter label=jeap.private-engine=1)
+df -h ~/.local/lib/jeap-agent-sandbox/container-tools/storage
+"$sandbox_podman" system df
+"$sandbox_podman" exec --user 0 "$session_id" du -sx -B1 /tmp/jeap-nested-engine/store
+```
+
+On the reference VM, pulling the same linux/amd64 PostgreSQL 17 Alpine image
+(manifest digest `sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67`)
+in fresh sessions used 1,631,150,080 bytes with VFS and 319,320,064 bytes with
+Overlay. This saved 1,311,830,016 bytes (80.4%) for this image. To reproduce,
+pull the digest into empty sessions on the previous and updated launchers and
+measure the private graph root with the command above.
+
+A separate Spring Boot Compose run with PostgreSQL 19.0, Confluent Kafka 8.4.1
+and Schema Registry 8.4.1 occupied 1,554,071,552 bytes after the three images
+were pulled and five containers created. This measures startup storage only;
+the run did not complete (see [Scope and validation](#scope-and-validation)).
+The bundled PostgreSQL smoke test passed.
+
+The byte count is allocated storage. `df` also includes concurrent VM writes,
+outer sandbox images and build caches. See the [outer image cleanup instructions](sandbox-howto.md#inspect-and-reclaim-image-storage)
+to reclaim unused build images.
 
 ## Scope and validation
 
@@ -338,6 +401,11 @@ keyrings are disabled; resource limits belong to the outer session. IPv4 local
 published ports are validated. IPv6 and arbitrary privileged/nested-daemon images
 are not promised. The remaining IPv6 read-only sysctl warning is nonfatal for the
 tested IPv4 path.
+
+Known limitation: in validation, a Spring Boot Compose stack pulled its images
+and created its containers, then stopped while Compose set up the project's
+rootless network because mounting `/etc/resolv.conf` was denied. The separate
+`PostgreSQLContainer` smoke test completed successfully.
 
 The implementation has been tested with a stock PostgreSQLContainer, dynamically
 allocated JDBC ports, `SELECT 42`, an unprivileged client, correct inner PID/proc

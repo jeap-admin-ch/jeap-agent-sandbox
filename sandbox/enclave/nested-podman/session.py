@@ -2,6 +2,7 @@
 """Supervise one agent and its lazily activated, namespace-local Podman API."""
 import argparse
 import ctypes
+import errno
 import json
 import os
 import pwd
@@ -15,6 +16,9 @@ import sys
 import threading
 import time
 
+FUSE_HINT = ('Run `jeap-agent-sandbox doctor` to check host access. If it passes, check /dev/fuse '
+             'permissions for the mapped session identity: the host user may have access only through '
+             'a supplementary group. Start a new session after correcting permissions.')
 ROOT = Path('/tmp/jeap-nested-engine')
 ENDPOINT = ROOT / 'client.sock'
 # Keep equal to runner.ENGINE_PROFILE_LABELS; the stack with "unconfined" is the same policy.
@@ -75,15 +79,69 @@ def trust_direct_endpoints(certs, bundle=Path('/run/jeap-host-ca.crt')):
         (directory / 'ca.crt').write_bytes(bundle.read_bytes())
 
 
+def overlay_prerequisite_error():
+    fuse = Path('/dev/fuse')
+    if not fuse.is_char_device():
+        return 'Private Overlay store requires /dev/fuse inside the session. ' + FUSE_HINT
+    try:
+        fuse.open('r+b', buffering=0).close()
+    except OSError as error:
+        if error.errno not in (errno.EACCES, errno.EPERM, errno.ENOENT):
+            raise
+        return (f'Private Overlay store cannot open /dev/fuse for reading and writing inside the session: '
+                f'{error}. ' + FUSE_HINT)
+    if not os.access('/usr/bin/fuse-overlayfs', os.X_OK):
+        return 'Private Overlay store requires fuse-overlayfs. Rebuild the sandbox image with `jeap-agent-sandbox <agent> --rebuild`.'
+    return None
+
+
+def reject(client, message):
+    """Answer one request with a Docker API error so clients show the cause."""
+    body = json.dumps({'message': message}).encode()
+    try:
+        client.settimeout(2)
+        request = b''
+        while b'\r\n\r\n' not in request and len(request) < 65536:
+            data = client.recv(4096)
+            if not data:
+                break
+            request += data
+        headers, _, received_body = request.partition(b'\r\n\r\n')
+        payload = b'' if headers.startswith(b'HEAD ') else body
+        client.sendall(b'HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\n'
+                       b'Content-Length: ' + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + payload)
+        client.shutdown(socket.SHUT_WR)
+        # Let a client still writing its upload finish and read the error response.
+        length = re.search(rb'(?im)^content-length:[ \t]*([0-9]{1,19})[ \t]*\r?$', headers)
+        streamed = re.search(rb'(?im)^transfer-encoding:', headers)
+        remaining = int(length[1]) - len(received_body) if length else 0
+        deadline = time.monotonic() + 2
+        while streamed or remaining > 0:
+            timeout = deadline - time.monotonic()
+            if timeout <= 0:
+                break
+            client.settimeout(timeout)
+            chunk = client.recv(65536 if streamed else min(65536, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+    except OSError:
+        pass
+
+
 class SessionEngine:
     def __init__(self, uid, gid):
         self.uid, self.gid = uid, gid
         self.lock = threading.Lock()
         self.closed = threading.Event()
         self.process = self.log = self.listener = None
+        # Device passthrough is fixed at session start; a missing prerequisite stays missing.
+        self.prerequisite_error = None
+        self.reported = set()
         self.connections = set()
         self.command = ['podman', '--remote=false', '--root', str(ROOT / 'store'),
-                        '--runroot', str(ROOT / 'runroot'), '--storage-driver=vfs',
+                        '--runroot', str(ROOT / 'runroot'), '--storage-driver=overlay',
+                        '--storage-opt=overlay.mount_program=/usr/bin/fuse-overlayfs',
                         '--cgroup-manager=cgroupfs', '--events-backend=file']
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(('DOCKER_', 'CONTAINER_', 'CONTAINERS_', '_CONTAINERS_',
@@ -117,12 +175,17 @@ class SessionEngine:
             if self.closed.is_set():
                 raise RuntimeError('Session is closing')
             endpoint = ROOT / 'runtime/api.sock'
+            if self.prerequisite_error:
+                raise RuntimeError(self.prerequisite_error)
             if self.process is None:
+                self.prerequisite_error = overlay_prerequisite_error()
+                if self.prerequisite_error:
+                    raise RuntimeError(self.prerequisite_error)
                 info = json.loads(subprocess.check_output([*self.command, 'info', '--format=json'],
                                                          env=self.env, text=True, timeout=20))
                 if (not info['host']['security']['rootless']
                         or info['store']['graphRoot'] != str(ROOT / 'store')
-                        or info['store']['graphDriverName'] != 'vfs'):
+                        or info['store']['graphDriverName'] != 'overlay'):
                     raise ValueError('Unexpected engine storage or privileges')
                 self.log = (ROOT / 'service.log').open('w')
                 self.process = subprocess.Popen([*self.command, 'system', 'service', '--time=0',
@@ -182,8 +245,12 @@ class SessionEngine:
                         except OSError:
                             return
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            if upstream is None and str(error) == self.prerequisite_error:
+                reject(client, self.prerequisite_error)
             # close() deliberately interrupts active relay sockets on shutdown.
-            if not self.closed.is_set():
+            if not self.closed.is_set() and str(error) not in self.reported:
+                if str(error) == self.prerequisite_error:
+                    self.reported.add(str(error))
                 print('Private engine: ' + str(error), file=sys.stderr, flush=True)
         finally:
             with self.lock:
