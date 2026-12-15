@@ -15,6 +15,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `jeap-agent-sandbox doctor` exits with status 1 when `/dev/fuse` is not
   accessible. The installer still completes, and ordinary agent sessions remain
   available.
+- The session seccomp profile allows `chroot` for the existing `CAP_SYS_CHROOT`
+  capability, which Podman's image extraction can use. The agent still runs
+  with an empty capability set.
 
 ### Added
 

@@ -9,7 +9,7 @@ import runpy
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import installer_setup as setup
 import native
@@ -290,7 +290,7 @@ class InstallerRun(GitFixture):
         self.assertEqual(os.readlink(home / '.local/bin/enclave'), str(foreign))
         self.assertTrue((home / '.local/bin/jeap-agent-sandbox').is_symlink())
         run.assert_called_once()
-        diagnose.assert_called_once()
+        diagnose.assert_called_once_with(ANY, require_fuse=False)
 
     def test_foreign_launcher_command_stops_before_any_link_changes(self):
         runtime = self.base / 'verified-runtime'

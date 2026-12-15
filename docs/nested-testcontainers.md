@@ -187,7 +187,9 @@ session adapter; use `jeap-agent-sandbox` for the standard feature.
 
 Use the guided installer or `./install` from a source checkout. A compatible
 host installation needs rootless Podman 5+, Netavark 1.7+, x86-64 Linux,
-`newuidmap`/`newgidmap`, `slirp4netns`, `iptables`, AppArmor, `/dev/net/tun` and `/dev/fuse`.
+`newuidmap`/`newgidmap`, `slirp4netns`, `iptables`, AppArmor and `/dev/net/tun`.
+Container tests additionally need read and write access to `/dev/fuse`; the
+installer completes without it, and `jeap-agent-sandbox doctor` reports it.
 If a compatible Podman installation is unavailable, the installer provisions a
 pinned private toolchain under `~/.local/lib/jeap-agent-sandbox/container-tools/`.
 It uses its own image/container store and does not migrate the system Podman store.
@@ -342,8 +344,10 @@ Each standard session uses Podman's `overlay` driver with
 container adds a writable layer. The host must expose a readable and writable
 `/dev/fuse`. Rebuild older sandbox images to install the helper. The host diagnostic checks launcher access. The supervisor opens
 the device for reading and writing inside the session before starting the API. An unavailable
-helper or a failed mount stops the private engine operation. There is no
-automatic retry with VFS.
+helper or a failed mount stops the private engine operation. If the device or
+the helper is missing, the engine answers every Docker API request with that
+cause, and the in-session diagnostics report it. There is no automatic retry
+with VFS.
 
 Inside the session, inspect the running engine:
 
@@ -351,13 +355,21 @@ Inside the session, inspect the running engine:
 podman --remote --url "$DOCKER_HOST" info --format '{{.Store.GraphDriverName}} {{.Store.GraphOptions}}'
 ```
 
-On the VM, use the dedicated Podman wrapper and the session container ID to
-include files owned by subordinate IDs. Run the first two commands before the
-test and repeat them during and after it. Measure the private store after engine
-activation and before closing the session:
+On the host, use the sandbox's Podman and the session container ID to include
+files owned by subordinate IDs. The paths below apply to the default private
+toolchain. With a compatible system Podman, set `sandbox_podman` to the binary
+that `jeap-agent-sandbox doctor` prints after `Podman:`, and pass the store that
+`"$sandbox_podman" info --format '{{.Store.GraphRoot}}'` reports to `df`.
+The `session_id` lookup expects exactly one running session; with several, pick
+the ID of the session under test from
+`"$sandbox_podman" ps --filter label=jeap.private-engine=1`. Run the `df` and
+`system df` commands before the test and repeat them during and after it.
+Measure the private store after engine activation and before closing the
+session:
 
 ```sh
 sandbox_podman=~/.local/lib/jeap-agent-sandbox/container-tools/bin/podman
+session_id=$("$sandbox_podman" ps -q --filter label=jeap.private-engine=1)
 df -h ~/.local/lib/jeap-agent-sandbox/container-tools/storage
 "$sandbox_podman" system df
 "$sandbox_podman" exec --user 0 "$session_id" du -sx -B1 /tmp/jeap-nested-engine/store

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import socket
 import subprocess
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch, Mock
@@ -143,6 +144,45 @@ class NestedPodman(unittest.TestCase):
                     session.SessionEngine(1000, 1000).activate()
                 probe.assert_not_called()
                 service.assert_not_called()
+
+    def test_session_reports_missing_fuse_once_without_rechecking(self):
+        engine = session.SessionEngine(1000, 1000)
+        stderr = io.StringIO()
+        with patch.object(Path, 'is_char_device', return_value=False) as device, \
+                patch.object(subprocess, 'check_output') as probe, patch.object(session.sys, 'stderr', stderr):
+            for _ in range(3):
+                server, client = socket.socketpair()
+                client.close()
+                engine.forward(server)
+        device.assert_called_once()
+        probe.assert_not_called()
+        self.assertEqual(stderr.getvalue().count('requires /dev/fuse'), 1)
+        self.assertIn('jeap-agent-sandbox doctor', stderr.getvalue())
+
+    def test_runner_shows_supervisor_prerequisite_error(self):
+        engine = session.SessionEngine(1000, 1000)
+        with tempfile.TemporaryDirectory() as temporary:
+            endpoint = Path(temporary) / 'client.sock'
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listener.bind(str(endpoint))
+            listener.listen()
+            with listener, patch.object(Path, 'open', side_effect=PermissionError(13, 'Permission denied')), \
+                    patch.object(Path, 'is_char_device', return_value=True), \
+                    patch.object(session.sys, 'stderr', io.StringIO()):
+                server = threading.Thread(target=lambda: engine.forward(listener.accept()[0]))
+                server.start()
+                with self.assertRaisesRegex(runner.Blocked, 'cannot open /dev/fuse.*jeap-agent-sandbox doctor'):
+                    runner.api_ready(endpoint)
+                server.join(5)
+
+    def test_supervised_runner_reports_missing_fuse_without_waiting(self):
+        with patch.object(runner, 'preflight', return_value={}), \
+                patch.dict(runner.os.environ, {'DOCKER_HOST': 'unix:///tmp/jeap-nested-engine/client.sock'}), \
+                patch.object(Path, 'is_char_device', return_value=False), \
+                patch.object(runner, 'api_ready') as ready:
+            with self.assertRaisesRegex(runner.Blocked, 'jeap-agent-sandbox doctor'):
+                runner.main(['doctor'])
+        ready.assert_not_called()
 
     def test_failed_test_still_cleans_engine_and_returns_exit_code(self):
         engine = Mock()

@@ -14,9 +14,11 @@ This guide covers the organization-independent `jeap-agent-sandbox` and the agen
 ## 1. Check prerequisites
 
 The sandbox requires x86-64 Linux with rootless containers, AppArmor and
-`/dev/net/tun`. Start from an ordinary user account, not root. The remote installer
-needs `curl`, `sha256sum` and HTTPS access. It offers to install Python 3.9+ if
-missing on Debian/Ubuntu, then guides the remaining setup. Administrator access
+`/dev/net/tun`. Container tests inside a session also need read and write
+access to `/dev/fuse`; `jeap-agent-sandbox doctor` reports it. Start from an
+ordinary user account, not root. The remote installer needs `curl`, `sha256sum`
+and HTTPS access. It offers to install Python 3.9+ if missing on Debian/Ubuntu,
+then guides the remaining setup. Administrator access
 through `sudo` is needed only for missing system packages and host isolation setup.
 
 The guided setup checks Git, `uidmap`, `slirp4netns`, `iptables`, AppArmor and
@@ -365,7 +367,17 @@ sandbox_podman=~/.local/lib/jeap-agent-sandbox/container-tools/bin/podman
 "$sandbox_podman" images --filter 'reference=localhost/enclave-*' --sort created
 ```
 
-Keep the tags for configurations you still use. To remove a superseded image,
+The creation date does not show which tag is current: returning to an earlier
+configuration reuses its older image. To find the tag your current
+configuration uses, start a session for the agent and, while it runs, list the
+images of the running containers:
+
+```sh
+"$sandbox_podman" ps --filter label=enclave.agent --format '{{.Image}}'
+```
+
+The `enclave-<agent>:custom-<hash>-latest` entry is the current image; keep it
+and the tags of other configurations you still use. To remove a superseded image,
 copy its exact repository and tag from the list and run
 `"$sandbox_podman" image rm REPOSITORY:TAG`. Omit `--force` so Podman can
 protect images referenced by containers. Returning to a removed configuration

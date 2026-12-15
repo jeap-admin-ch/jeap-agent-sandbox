@@ -103,7 +103,15 @@ def api_ready(endpoint):
         connection.sock.connect(str(endpoint))
         connection.request('GET', '/_ping')
         response = connection.getresponse()
-        return response.status == 200 and response.read() == b'OK'
+        body = response.read()
+        if response.status == 500:
+            try:
+                message = json.loads(body)['message']
+            except (ValueError, KeyError, TypeError):
+                message = None
+            if message:
+                raise Blocked(message)
+        return response.status == 200 and body == b'OK'
     except OSError:
         return False
     finally:
@@ -200,6 +208,12 @@ def main(argv=None):
     report = preflight()
     print('Outer sandbox prerequisites: ' + json.dumps(report), file=sys.stderr)
     if os.environ.get('DOCKER_HOST') == 'unix:///tmp/jeap-nested-engine/client.sock':
+        if not Path('/dev/fuse').is_char_device():
+            raise Blocked('The private Overlay store requires /dev/fuse inside the session. Grant read/write '
+                          'access to /dev/fuse on the host, check it with `jeap-agent-sandbox doctor` '
+                          'and start a new session.')
+        if not os.access('/usr/bin/fuse-overlayfs', os.X_OK):
+            raise Blocked('The private Overlay store requires fuse-overlayfs. Rebuild the sandbox image.')
         endpoint = Path('/tmp/jeap-nested-engine/client.sock')
         # The first request activates the supervised engine, which can need time
         # for initial storage setup. No second engine or user namespace is made.

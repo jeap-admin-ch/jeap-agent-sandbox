@@ -15,6 +15,8 @@ import sys
 import threading
 import time
 
+FUSE_HINT = ('Grant read/write access to /dev/fuse on the host, check it with '
+             '`jeap-agent-sandbox doctor` and start a new session.')
 ROOT = Path('/tmp/jeap-nested-engine')
 ENDPOINT = ROOT / 'client.sock'
 # Keep equal to runner.ENGINE_PROFILE_LABELS; the stack with "unconfined" is the same policy.
@@ -75,12 +77,47 @@ def trust_direct_endpoints(certs, bundle=Path('/run/jeap-host-ca.crt')):
         (directory / 'ca.crt').write_bytes(bundle.read_bytes())
 
 
+def overlay_prerequisite_error():
+    fuse = Path('/dev/fuse')
+    if not fuse.is_char_device():
+        return 'Private Overlay store requires /dev/fuse inside the session. ' + FUSE_HINT
+    try:
+        fuse.open('r+b', buffering=0).close()
+    except OSError as error:
+        return (f'Private Overlay store cannot open /dev/fuse for reading and writing inside the session: '
+                f'{error}. ' + FUSE_HINT)
+    if not os.access('/usr/bin/fuse-overlayfs', os.X_OK):
+        return 'Private Overlay store requires fuse-overlayfs. Rebuild the sandbox image.'
+    return None
+
+
+def reject(client, message):
+    """Answer one request with a Docker API error so clients show the cause."""
+    body = json.dumps({'message': message}).encode()
+    try:
+        client.settimeout(2)
+        request = b''
+        while b'\r\n\r\n' not in request and len(request) < 65536:
+            data = client.recv(4096)
+            if not data:
+                break
+            request += data
+        client.sendall(b'HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\n'
+                       b'Content-Length: ' + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + body)
+        client.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+
 class SessionEngine:
     def __init__(self, uid, gid):
         self.uid, self.gid = uid, gid
         self.lock = threading.Lock()
         self.closed = threading.Event()
         self.process = self.log = self.listener = None
+        # Device passthrough is fixed at session start; a missing prerequisite stays missing.
+        self.prerequisite_error = None
+        self.reported = set()
         self.connections = set()
         self.command = ['podman', '--remote=false', '--root', str(ROOT / 'store'),
                         '--runroot', str(ROOT / 'runroot'), '--storage-driver=overlay',
@@ -118,17 +155,12 @@ class SessionEngine:
             if self.closed.is_set():
                 raise RuntimeError('Session is closing')
             endpoint = ROOT / 'runtime/api.sock'
+            if self.prerequisite_error:
+                raise RuntimeError(self.prerequisite_error)
             if self.process is None:
-                fuse = Path('/dev/fuse')
-                if not fuse.is_char_device():
-                    raise RuntimeError('Private Overlay store requires /dev/fuse inside the session.')
-                try:
-                    fuse.open('r+b', buffering=0).close()
-                except OSError as error:
-                    raise RuntimeError(f'Private Overlay store cannot open /dev/fuse for reading and writing '
-                                       f'inside the session: {error}') from error
-                if not os.access('/usr/bin/fuse-overlayfs', os.X_OK):
-                    raise RuntimeError('Private Overlay store requires fuse-overlayfs. Rebuild the sandbox image.')
+                self.prerequisite_error = overlay_prerequisite_error()
+                if self.prerequisite_error:
+                    raise RuntimeError(self.prerequisite_error)
                 info = json.loads(subprocess.check_output([*self.command, 'info', '--format=json'],
                                                          env=self.env, text=True, timeout=20))
                 if (not info['host']['security']['rootless']
@@ -193,8 +225,12 @@ class SessionEngine:
                         except OSError:
                             return
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            if upstream is None and str(error) == self.prerequisite_error:
+                reject(client, self.prerequisite_error)
             # close() deliberately interrupts active relay sockets on shutdown.
-            if not self.closed.is_set():
+            if not self.closed.is_set() and str(error) not in self.reported:
+                if str(error) == self.prerequisite_error:
+                    self.reported.add(str(error))
                 print('Private engine: ' + str(error), file=sys.stderr, flush=True)
         finally:
             with self.lock:
