@@ -169,10 +169,11 @@ def diagnose(runtime, *, require_fuse=True):
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print('Host is not ready: ' + str(error), file=sys.stderr)
         return False
-    if not fuse_available():
-        print('Container tests require read/write access to /dev/fuse. Ordinary agent sessions are available.',
-              file=sys.stderr)
-        return not require_fuse
-    print('Host checks passed: Enclave binary, rootless Podman, Netavark, UID/GID mappings, AppArmor, /dev/net/tun and /dev/fuse.')
     print('Podman: ' + podman)
+    if not fuse_available():
+        print('Host is not ready for container tests: read/write access to /dev/fuse is required. '
+              'Ordinary agent sessions are available.', file=sys.stderr)
+        return not require_fuse
+    print('Host checks passed: Enclave binary, rootless Podman, Netavark, UID/GID mappings, AppArmor, /dev/net/tun and host access to /dev/fuse.')
+    print('The private engine checks /dev/fuse access inside the session at startup.')
     return True

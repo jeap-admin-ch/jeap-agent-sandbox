@@ -106,7 +106,9 @@ jeap-agent-sandbox codex version
 
 `jeap-agent-sandbox version` prints the installed sandbox release and the pinned
 Enclave revision; source checkouts report `development`. `doctor` checks the runtime file and rootless Podman prerequisites; it does not
-build images or test organization service credentials. If existing Podman namespaces
+build images or test organization service credentials. Without read/write access
+to `/dev/fuse`, `doctor` reports that the host is not ready for container tests
+and exits with status 1; ordinary agent sessions still work. If existing Podman namespaces
 use older UID/GID mappings, stop the affected sandbox sessions and follow the
 [namespace refresh instructions](nested-testcontainers.md#one-time-installation).
 The installer does not reset existing container stores.
@@ -353,6 +355,21 @@ command may target a different store. `image prune` prompts before deleting
 dangling images and retains tagged images, including finished `enclave-*` images.
 It does not remove layers still needed by other images or persistent build-cache
 mounts. See [Podman's prune documentation](https://docs.podman.io/en/latest/markdown/podman-image-prune.1.html).
+
+Each configuration change that affects an agent image produces a new
+`enclave-<agent>:custom-<hash>-latest` tag. The previous image stays tagged, so
+`image prune` keeps it. List the tagged images in the private store:
+
+```sh
+sandbox_podman=~/.local/lib/jeap-agent-sandbox/container-tools/bin/podman
+"$sandbox_podman" images --filter 'reference=localhost/enclave-*' --sort created
+```
+
+Keep the tags for configurations you still use. To remove a superseded image,
+copy its exact repository and tag from the list and run
+`"$sandbox_podman" image rm REPOSITORY:TAG`. Omit `--force` so Podman can
+protect images referenced by containers. Returning to a removed configuration
+requires an image rebuild.
 
 Do not use `system reset` for routine cleanup: it removes the store's containers,
 images and volumes. Do not delete `/var/tmp/buildah-cache-UID` directly: it can

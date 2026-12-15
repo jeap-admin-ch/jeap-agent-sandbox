@@ -159,7 +159,7 @@ Inside the session, run your project's usual tests, such as `mvn test` or
 `./gradlew test`. `DOCKER_HOST` already points to the session's private socket;
 there is no extra feature flag or host Docker socket to configure.
 The image includes Debian's Docker CLI and Compose plugin, so Spring Boot can
-run `docker compose` against the same private engine.
+run `docker compose` against the same private engine. For the tested Compose stack, see [Scope and validation](#scope-and-validation).
 
 For diagnostics or the bundled PostgreSQL test:
 
@@ -340,7 +340,8 @@ capability. The agent starts with an empty capability bounding set.
 Each standard session uses Podman's `overlay` driver with
 `/usr/bin/fuse-overlayfs`. Image layers store their own changes, and each
 container adds a writable layer. The host must expose a readable and writable
-`/dev/fuse`. Rebuild older sandbox images to install the helper. An unavailable
+`/dev/fuse`. Rebuild older sandbox images to install the helper. The host diagnostic checks launcher access. The supervisor opens
+the device for reading and writing inside the session before starting the API. An unavailable
 helper or a failed mount stops the private engine operation. There is no
 automatic retry with VFS.
 
@@ -371,9 +372,9 @@ measure the private graph root with the command above.
 
 A separate Spring Boot Compose run with PostgreSQL 19.0, Confluent Kafka 8.4.1
 and Schema Registry 8.4.1 occupied 1,554,071,552 bytes after the three images
-were pulled and five containers created. This measures startup storage only.
-Compose stopped while setting up its rootless network because mounting
-`/etc/resolv.conf` was denied. The bundled PostgreSQL smoke test passed.
+were pulled and five containers created. This measures startup storage only;
+the run did not complete (see [Scope and validation](#scope-and-validation)).
+The bundled PostgreSQL smoke test passed.
 
 The byte count is allocated storage. `df` also includes concurrent VM writes,
 outer sandbox images and build caches. See the [outer image cleanup instructions](sandbox-howto.md#inspect-and-reclaim-image-storage)
@@ -386,6 +387,11 @@ keyrings are disabled; resource limits belong to the outer session. IPv4 local
 published ports are validated. IPv6 and arbitrary privileged/nested-daemon images
 are not promised. The remaining IPv6 read-only sysctl warning is nonfatal for the
 tested IPv4 path.
+
+Known limitation: in validation, a Spring Boot Compose stack pulled its images
+and created its containers, then stopped while Compose set up the project's
+rootless network because mounting `/etc/resolv.conf` was denied. The separate
+`PostgreSQLContainer` smoke test completed successfully.
 
 The implementation has been tested with a stock PostgreSQLContainer, dynamically
 allocated JDBC ports, `SELECT 42`, an unprivileged client, correct inner PID/proc

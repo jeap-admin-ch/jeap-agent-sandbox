@@ -117,14 +117,32 @@ class NestedPodman(unittest.TestCase):
         engine = session.SessionEngine(1000, 1000)
         info = {'host': {'security': {'rootless': True}},
                 'store': {'graphRoot': str(session.ROOT / 'store'), 'graphDriverName': 'vfs'}}
-        with patch.object(Path, 'is_char_device', return_value=True), patch.object(session.os, 'access', return_value=True), \
+        with patch.object(Path, 'is_char_device', return_value=True), patch.object(Path, 'open') as device_open, \
+                patch.object(session.os, 'access', return_value=True), \
                 patch.object(subprocess, 'check_output', return_value=json.dumps(info)) as probe, \
                 patch.object(subprocess, 'Popen') as service:
             with self.assertRaisesRegex(ValueError, 'Unexpected engine storage'):
                 engine.activate()
+            device_open.assert_called_once_with('r+b', buffering=0)
+            device_open.return_value.close.assert_called_once_with()
             self.assertIn('--storage-driver=overlay', probe.call_args.args[0])
             self.assertIn('--storage-opt=overlay.mount_program=/usr/bin/fuse-overlayfs', probe.call_args.args[0])
             service.assert_not_called()
+
+    def test_session_reports_missing_overlay_prerequisites_before_probing_engine(self):
+        cases = [
+            ('no device', False, None, True, 'requires /dev/fuse inside the session'),
+            ('device not accessible', True, PermissionError(13, 'Permission denied'), True, 'cannot open /dev/fuse'),
+            ('no helper', True, None, False, 'Rebuild the sandbox image'),
+        ]
+        for name, device, open_error, helper, message in cases:
+            with self.subTest(name), patch.object(Path, 'is_char_device', return_value=device), \
+                    patch.object(Path, 'open', side_effect=open_error), patch.object(session.os, 'access', return_value=helper), \
+                    patch.object(subprocess, 'check_output') as probe, patch.object(subprocess, 'Popen') as service:
+                with self.assertRaisesRegex(RuntimeError, message):
+                    session.SessionEngine(1000, 1000).activate()
+                probe.assert_not_called()
+                service.assert_not_called()
 
     def test_failed_test_still_cleans_engine_and_returns_exit_code(self):
         engine = Mock()

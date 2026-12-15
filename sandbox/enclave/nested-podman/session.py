@@ -119,8 +119,14 @@ class SessionEngine:
                 raise RuntimeError('Session is closing')
             endpoint = ROOT / 'runtime/api.sock'
             if self.process is None:
-                if not Path('/dev/fuse').is_char_device():
-                    raise RuntimeError('Private Overlay store requires read/write host access to /dev/fuse.')
+                fuse = Path('/dev/fuse')
+                if not fuse.is_char_device():
+                    raise RuntimeError('Private Overlay store requires /dev/fuse inside the session.')
+                try:
+                    fuse.open('r+b', buffering=0).close()
+                except OSError as error:
+                    raise RuntimeError(f'Private Overlay store cannot open /dev/fuse for reading and writing '
+                                       f'inside the session: {error}') from error
                 if not os.access('/usr/bin/fuse-overlayfs', os.X_OK):
                     raise RuntimeError('Private Overlay store requires fuse-overlayfs. Rebuild the sandbox image.')
                 info = json.loads(subprocess.check_output([*self.command, 'info', '--format=json'],
