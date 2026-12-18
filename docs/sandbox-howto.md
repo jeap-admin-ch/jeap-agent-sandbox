@@ -23,7 +23,7 @@ through `sudo` is needed only for missing system packages and host isolation set
 
 The guided setup checks Git, `uidmap`, `slirp4netns`, `iptables`, AppArmor and
 certificate support. Python before 3.11 also requires `tomli` in the active
-interpreter. On Debian/Ubuntu, setup can install `python3-tomli` for the system
+interpreter in isolated mode (`python3 -I`). User-site packages are excluded. On Debian/Ubuntu, setup can install `python3-tomli` for the system
 `/usr/bin/python3` and then verifies that it can be imported. A virtual environment
 or custom Python without `tomli` stops before host changes and prints the command
 to install it for that interpreter (or use Python 3.11+). `--skip-host-setup` does
@@ -108,7 +108,9 @@ jeap-agent-sandbox codex version
 
 `jeap-agent-sandbox version` prints the installed sandbox release and the pinned
 Enclave revision; source checkouts report `development`. `doctor` checks the runtime file and rootless Podman prerequisites; it does not
-build images or test organization service credentials. Without read/write access
+build images or test organization service credentials. Run `doctor --local` to repeat
+the installer check. It uses local Podman even when a remote connection is selected
+and treats missing FUSE access as a warning. Without read/write access
 to `/dev/fuse`, `doctor` reports that the host is not ready for container tests
 and exits with status 1; ordinary agent sessions still work. If existing Podman namespaces
 use older UID/GID mappings, stop the affected sandbox sessions and follow the
@@ -298,6 +300,36 @@ Agent logins and optional AWS credentials use different mechanisms; see
 
 ## 8. Update and configure
 
+The standard GitHub installation checks for a newer stable sandbox release at
+interactive startup at most once every 24 hours. Type `y` or `yes` to install
+the displayed version and resume the original command. Press Enter to skip.
+The installer keeps your preset selection and development profile. The resumed
+command drops `--no-rebuild` and `ENCLAVE_NO_REBUILD` so updated features can rebuild the image. Git preset
+updates have a [separate prompt](development.md#release-versions-and-update-notices).
+
+Shell background jobs (started with `&`) skip both update prompts. Other foreground
+sessions delay the check. Running Enclave containers or an unavailable session
+engine defer installation. The launcher checks the original Podman and Docker
+connections, including the Podman store and Docker daemon ID. If a saved
+connection is unavailable or its target has changed, restore the original connection.
+If that is impossible, independently verify all sessions have ended before passing
+`--confirm-sessions-stopped` to the manual installer. The flag cannot override a
+detected running session. Network failures during discovery do not block startup.
+
+If installation fails after changes begin, waiting and new sessions stop until
+you resolve the reported error and rerun the installer successfully.
+
+Run `jeap-agent-sandbox check-updates` to check now without installing anything.
+Set `JEAP_CHECK_UPDATES=0` to disable automatic checks for both sandbox and presets.
+Source checkouts and custom release URLs use manual sandbox updates.
+If you selected an Enclave binary with `--runtime PATH`, rerun the installer
+with that option to keep your selection when updating.
+With `CURL_CA_BUNDLE`, `SSL_CERT_FILE` or `SSL_CERT_DIR` set, the launcher skips
+GitHub release checks. The same applies when curl has a configuration file
+such as `~/.curlrc` or a custom TLS policy such as `OPENSSL_CONF` is set.
+Run the installer manually to use your download settings.
+
+
 Add or remove one preset without replacing the others:
 
 ```sh
@@ -316,7 +348,12 @@ release, `init` refreshes this policy; start a new session to use it. External
 presets can add other repositories with `allow_hosts` without replacing Maven
 repositories or disabling TLS verification.
 
-Rerun the remote installer to install a newer published sandbox release. From a
+For a manual update, rerun the remote installer. When upgrading from a release
+without session tracking or after using the raw `enclave` command to launch containers,
+confirm that all pending starts and sessions on all connections have ended.
+Confirmation is also required for custom engine wrappers, remote Podman sessions and connections
+whose identity could not be inspected at startup. These unattended upgrades require `--confirm-sessions-stopped` in
+addition to `--yes`. From a
 source checkout, run `./install` after updating the checkout. A matching verified
 runtime is reused automatically. Saved preset selection is retained unless you
 supply explicit preset options.
@@ -334,6 +371,76 @@ the previously selected external preset sources. Updating a local organization
 checkout requires another `init`; it does not require reinstalling the core.
 New feature/tool files may trigger an image rebuild. See the
 [overwrite rules](enclave.md#generated-configuration-and-special-overwrite-rules).
+
+### Roll back to the previous launcher layout
+
+Releases before 0.6.0 cannot replace the new command links. Choose a previous
+[published release](https://github.com/jeap-admin-ch/jeap-agent-sandbox/releases)
+with an installer and Linux archive. First stop pending launches and check **every** Docker context and Podman
+connection you used, including remote hosts. Run `enclave ps` and stop sessions
+with `enclave stop`. Verify that `docker ps -q --filter label=enclave.agent`
+and the equivalent `podman ps` command return no IDs on the respective engines.
+Also check local system Podman with `podman --remote=false ps -q --filter label=enclave.agent`
+after unsetting `CONTAINER_HOST`, `CONTAINER_CONNECTION` and `CONTAINER_SSHKEY`
+in a separate shell.
+If any target reports diagnostics, times out or cannot be verified, stop here.
+
+For the private local Podman store, use the agent launcher from the project.
+Replace `codex` with the agent you used and `CONTAINER` with its container name.
+
+```bash
+(
+  unset CONTAINER_HOST CONTAINER_CONNECTION CONTAINER_SSHKEY
+  jeap-agent-sandbox codex ps --backend podman
+  jeap-agent-sandbox codex stop --backend podman CONTAINER
+)
+```
+
+Keep other terminals idle until installation finishes. From a trusted directory,
+download the pinned installer before moving either link. The following Bash
+commands back up only links owned by this installation, leaving any separate
+Enclave installation in place.
+
+```bash
+(
+  set -eu
+  base=$(realpath "$HOME/.local/lib/jeap-agent-sandbox")
+  backup=$(mktemp -d "$base/rollback.XXXXXXXX")
+  echo "Rollback files in $backup"
+  read -r -p "Published sandbox tag to restore: " tag
+  [[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]] || exit 1
+  export JEAP_SANDBOX_RELEASE_URL="https://github.com/jeap-admin-ch/jeap-agent-sandbox/releases/download/$tag"
+  curl -fsSL "$JEAP_SANDBOX_RELEASE_URL/install.sh" -o "$backup/install.sh"
+  exec 9>>"$base/.sessions.lock"
+  flock -n 9 || { echo "Close all sandbox sessions first."; exit 1; }
+  managed="$base/container-tools/bin/podman"
+  if [[ -e "$managed" || -L "$managed" ]]; then
+    diagnostics="$backup/podman.log"
+    check_managed_sessions() {
+      sessions=$("$@" ps -q --filter label=enclave.agent 2>"$diagnostics") || { cat "$diagnostics" >&2; exit 1; }
+      [[ ! -s "$diagnostics" ]] || { cat "$diagnostics" >&2; exit 1; }
+      [[ -z "$sessions" ]] || { echo "Stop managed Podman sessions first."; exit 1; }
+    }
+    check_managed_sessions env -u CONTAINER_HOST -u CONTAINER_CONNECTION -u CONTAINER_SSHKEY "$managed" --remote=false
+    check_managed_sessions "$managed"
+  fi
+  for name in jeap-agent-sandbox enclave; do
+    link="$HOME/.local/bin/$name"
+    if [[ -L "$link" ]]; then
+      case "$(realpath -m "$link")" in
+        "$base/launcher"|"$base/.upgrade-guard") mv "$link" "$backup/$name" ;;
+      esac
+    fi
+  done
+  bash "$backup/install.sh"
+)
+```
+
+Append `--skip-host-setup` to the Bash installer command on managed hosts.
+If installation fails, keep sessions stopped and rerun the pinned installer
+with the same release URL or reinstall the current release. Avoid restoring
+old links over a partially replaced installation. Run
+`jeap-agent-sandbox doctor` before launching.
 
 ### Inspect and reclaim image storage
 

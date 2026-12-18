@@ -473,7 +473,7 @@ the `~` paths declared in the feature spec.
 | File/directory | When and by whom? | Edit directly? |
 |---|---|---|
 | `~/.local/bin/jeap-agent-sandbox` | Installer creates a symlink to the installed starter | Update the installation through the installer |
-| `~/.local/bin/enclave` | Installer creates a symlink to `enclave-runtime` | Raw upstream command; no session adapter |
+| `~/.local/bin/enclave` | Installer links to the launcher, which locks the installation and runs `enclave-runtime` | Raw upstream command without the session adapter |
 | `~/.local/lib/jeap-agent-sandbox/sandbox/` | Installer copies code, runtime, `enclave/presets/`, `enclave/agent-support/` and `enclave/opencode/` | No; the next installation replaces the whole directory. For team changes, edit the repository and reinstall |
 | `~/.config/enclave/config.json` | `init` adds native defaults | Yes; see the merge/overwrite rules above |
 | `~/.config/enclave/session-settings.json` | Generated from the installed preset on every `init` | Yes, for local proxy/direct routing; the next `init` overwrites the file |
