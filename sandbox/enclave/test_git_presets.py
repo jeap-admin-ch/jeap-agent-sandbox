@@ -398,7 +398,7 @@ class SemanticReleases(GitFixture):
                 patch.dict(os.environ, JEAP_CHECK_UPDATES='1'), patch('builtins.input', return_value=answer, side_effect=answer if isinstance(answer, BaseException) else None), \
                 contextlib.redirect_stderr(io.StringIO()) as output:
             # redirect_stderr replaces the stream whose isatty was patched above.
-            with patch.object(output, 'isatty', return_value=True):
+            with patch.object(output, 'isatty', return_value=True), patch('os.tcgetpgrp', return_value=os.getpgrp()):
                 result = offer_updates(self.root, apply)
         return result, apply, output.getvalue()
 

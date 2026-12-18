@@ -151,7 +151,7 @@ absolute plugin paths in project files are not part of the global import.
 | History and project configuration | Project-specific Enclave stores | New snapshot paths produce new project keys |
 | OpenCode plugin packages | Starter-managed Docker bind mount of `.cache/opencode` | Shared across snapshots from the same original directory; separate from host OpenCode and session state |
 
-`init` sets global `auth_scope: shared` and `ephemeral: false`. It does not force a
+`init` fills in missing settings with `auth_scope: shared` and `ephemeral: false`. It does not force a
 login method. `--auth-scope project`, `--ephemeral`, different identities and
 explicit tool overrides can change persistence behavior. Normal session exit is
 important for synchronization. The Copilot fix handles atomically replaced

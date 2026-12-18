@@ -106,13 +106,13 @@ build a container image.
 | Explicit local preset extension directories | `CONFIG/extensions/features/NAME/` | Replace selected feature bundles, removing obsolete files; preserve explicit feature opt-outs |
 | `INSTALL/opencode/` | `CONFIG/extensions/tools/opencode/` | Replace with the V2 installation script, update check and settings template |
 | `INSTALL/nested-podman/` | `CONFIG/extensions/features/nested-podman/` | Replace with the Testcontainers feature, excluding build/Python cache directories |
-| Existing `CONFIG/config.json` and presets | `CONFIG/config.json` | Configure agent-support, dev-tools, nested-podman and explicitly selected external features (preserve explicit nested-podman opt-out) and allowed hosts; set shared authentication and other startup defaults; replace JSON atomically |
+| Existing `CONFIG/config.json` and presets | `CONFIG/config.json` | Configure agent-support, dev-tools, nested-podman and explicitly selected external features (preserve explicit nested-podman opt-out) and allowed hosts; apply defaults for missing authentication settings; replace JSON atomically |
 | Merged presets | `CONFIG/session-settings.json` | Save network options, selected credential sources and other runtime settings excluding `allow_hosts` |
 | Proxy environment, host DNS and `/etc/resolv.conf` | Temporary gateway files, then `CONFIG/network.jsonc` | Update `advanced.resolvers`, preserve other existing policy fields and remove temporary files afterward |
 | `CONFIG/tools/codex/config.toml`, `CONFIG/patches/codex/config.toml` | The same files | Pre-release installations only, once: remove top-level `forced_login_method = "chatgpt"` and `cli_auth_credentials_store = "file"` lines and `tool_overrides.codex.no_api_key: true`; keep comments and all other lines; delete files that become empty; record the migration in `CONFIG/preset-state.json` |
 | Host `$AWS_CONFIG_FILE` or `~/.aws/config` | `CONFIG/tools/AGENT/jeap-aws-config` for all four agents | When `aws_sso` is selected, import only the configured portal’s metadata and set file mode `0600` |
 
-`init` reapplies some defaults, including `auth_scope: shared` and
+`init` preserves explicit authentication settings. Missing values default to `auth_scope: shared` and
 `ephemeral: false`. See the complete
 [overwrite rules](enclave.md#generated-configuration-and-special-overwrite-rules).
 

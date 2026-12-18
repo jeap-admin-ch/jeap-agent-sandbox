@@ -31,10 +31,11 @@ class InstallerSetup(unittest.TestCase):
                 patch.object(setup, 'needs_host_setup', return_value=True), patch.object(setup.shutil, 'which', return_value='/bin/tool'), \
                 patch.object(setup, 'ask', return_value='y'), patch.object(setup.subprocess, 'run') as run:
             setup.prepare_host(Path('/checkout'))
-        self.assertEqual(run.call_args_list[0].args[0], ['sudo', 'apt-get', 'update'])
-        self.assertEqual(run.call_args_list[1].args[0], ['sudo', 'apt-get', 'install', '-y', 'uidmap'])
-        self.assertIn('/checkout/setup_host.py', run.call_args_list[2].args[0])
-        self.assertIn('--apply', run.call_args_list[2].args[0])
+        self.assertEqual(run.call_args_list[0].args[0], ['sudo', '-v'])
+        self.assertEqual(run.call_args_list[1].args[0], ['sudo', 'apt-get', 'update'])
+        self.assertEqual(run.call_args_list[2].args[0], ['sudo', 'apt-get', 'install', '-y', 'uidmap'])
+        self.assertIn('/checkout/setup_host.py', run.call_args_list[3].args[0])
+        self.assertIn('--apply', run.call_args_list[3].args[0])
 
     def test_managed_host_option_makes_no_host_changes(self):
         with patch.object(setup, 'require_platform'), patch.object(setup.subprocess, 'run') as run:
@@ -69,11 +70,13 @@ class InstallerSetup(unittest.TestCase):
 
     def test_doctor_reports_unavailable_fuse_and_install_can_continue(self):
         with patch.object(setup, 'require_toml'), patch('runtime.validate_runtime'), \
-                patch('nested_setup.check_host', return_value='/usr/bin/podman'), \
+                patch('nested_setup.check_host', return_value='/usr/bin/podman') as check_host, \
                 patch('nested_setup.fuse_available', return_value=False), contextlib.redirect_stderr(io.StringIO()) as errors, \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertFalse(setup.diagnose(Path('/runtime')))
-            self.assertTrue(setup.diagnose(Path('/runtime'), require_fuse=False))
+            check_host.assert_called_once_with(local=False)
+            self.assertTrue(setup.diagnose(Path('/runtime'), require_fuse=False, local=True))
+            check_host.assert_called_with(local=True)
         self.assertIn('not ready for container tests', errors.getvalue())
         self.assertIn('Podman: /usr/bin/podman', output.getvalue())
         self.assertIn('AppArmor and /dev/net/tun', output.getvalue())
@@ -195,12 +198,12 @@ class InterpreterPackages(unittest.TestCase):
                 if still_missing:
                     with self.assertRaisesRegex(ValueError, 'not importable'):
                         setup.prepare_host(Path('/source'), yes=True)
-                    self.assertEqual(run.call_count, 2)  # No AppArmor/ID changes after dependency failure.
+                    self.assertEqual(run.call_count, 3)  # No AppArmor/ID changes after dependency failure.
                 else:
                     setup.prepare_host(Path('/source'), yes=True)
-                    self.assertEqual(run.call_count, 3)
+                    self.assertEqual(run.call_count, 4)
                 self.assertEqual(check.call_count, 2)
-                self.assertIn('python3-tomli', run.call_args_list[1].args[0])
+                self.assertIn('python3-tomli', run.call_args_list[2].args[0])
 
     def test_skip_host_setup_and_doctor_still_require_toml_support(self):
         with patch.object(setup, 'require_platform'), patch.object(setup, 'tomli_missing', return_value=True), \
@@ -248,7 +251,7 @@ class InstallerRun(GitFixture):
         runtime.write_bytes(b'\x7fELFfixture')
         home = self.base / 'home'
         home.mkdir()
-        arguments = ['install', '--runtime', str(runtime), '--preset', 'DEFAULT',
+        arguments = ['install', '--confirm-sessions-stopped', '--runtime', str(runtime), '--preset', 'DEFAULT',
                      '--preset-git', str(self.repo), self.commit, 'presets/team.json']
         # A previous release: legacy root with command links, and a retired module.
         legacy = home / '.local/lib/jeap-enclave/sandbox/enclave'
@@ -262,9 +265,9 @@ class InstallerRun(GitFixture):
         with patch.dict(os.environ, HOME=str(home)), patch('sys.argv', arguments), \
                 patch('nested_setup.needs_private_toolchain', return_value=False), patch('installer_setup.prepare_host'), \
                 patch('installer_setup.diagnose', return_value=True), patch('installer_setup.configure_path'), \
-                patch('subprocess.run') as run:
+                patch('release_updates.idle', return_value=True), patch('subprocess.run') as run:
             runpy.run_path(str(Path(native.__file__).parent / 'install.py'), run_name='__main__')
-        self.assertEqual(run.call_args.args[0][1:], ['init', '--preset', 'DEFAULT',
+        self.assertEqual(run.call_args.args[0][2:], ['init', '--preset', 'DEFAULT',
                          '--preset-git', str(self.repo), self.commit, 'presets/team.json'])
         self.assertTrue((home / '.local/lib/jeap-agent-sandbox/sandbox/enclave/git_presets.py').is_file())
         source = Path(native.__file__).parent
@@ -272,7 +275,7 @@ class InstallerRun(GitFixture):
         modules = {path.name for path in source.glob('*.py') if not path.name.startswith('test_')}
         self.assertEqual(modules, {path.name for path in installed.glob('*.py')})
         self.assertFalse((home / '.local/lib/jeap-enclave').exists())
-        self.assertEqual(os.readlink(home / '.local/bin/jeap-agent-sandbox'), str(installed / 'jeap-agent-sandbox'))
+        self.assertEqual(os.readlink(home / '.local/bin/jeap-agent-sandbox'), str(installed.parents[1] / 'launcher'))
         self.assertTrue(os.access(installed / 'enclave-runtime', os.X_OK))
 
     def test_existing_enclave_command_is_kept_and_setup_continues(self):
@@ -289,9 +292,10 @@ class InstallerRun(GitFixture):
                 patch('subprocess.run') as run:
             runpy.run_path(str(Path(native.__file__).parent / 'install.py'), run_name='__main__')
         self.assertEqual(os.readlink(home / '.local/bin/enclave'), str(foreign))
+        self.assertTrue((home / '.local/lib/jeap-agent-sandbox/sandbox/.raw-enclave').exists())
         self.assertTrue((home / '.local/bin/jeap-agent-sandbox').is_symlink())
         run.assert_called_once()
-        diagnose.assert_called_once_with(ANY, require_fuse=False)
+        diagnose.assert_called_once_with(ANY, require_fuse=False, local=True)
 
     def test_foreign_launcher_command_stops_before_any_link_changes(self):
         runtime = self.base / 'verified-runtime'

@@ -1,9 +1,25 @@
 #!/bin/sh
 # Public installation entry point; keep implementation beside the CLI helpers.
 set -eu
-if ! command -v python3 >/dev/null 2>&1; then
+unset PYTHONPATH PYTHONHOME
+python=python3
+if [ -n "${JEAP_INSTALL_LOCK_FD:-}" ] && [ -n "${JEAP_INSTALL_PYTHON:-}" ]; then
+  python=$JEAP_INSTALL_PYTHON
+  if [ ! -x "$python" ]; then
+    echo 'The installed Python interpreter is unavailable. Rerun the installer manually.' >&2
+    exit 1
+  fi
+fi
+if ! command -v "$python" >/dev/null 2>&1; then
     echo "jEAP Agent Sandbox requires Python 3.9 or later. Install python3 and try again." >&2
     exit 1
 fi
 install_root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-exec python3 "$install_root/sandbox/enclave/install.py" "$@"
+# Match the public launcher when checking dependencies, including tomli.
+export PYTHONNOUSERSITE=1
+exec "$python" -I -c '
+import os, runpy, sys
+sys.argv.pop(0)
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name="__main__")
+' "$install_root/sandbox/enclave/install.py" "$@"

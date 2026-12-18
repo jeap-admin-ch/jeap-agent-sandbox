@@ -42,6 +42,11 @@ def validate_host(info):
                              'with the sandbox Podman; see docs/nested-testcontainers.md.')
 
 
+def local_podman_env():
+    return {key: value for key, value in os.environ.items()
+            if key not in ('CONTAINER_HOST', 'CONTAINER_CONNECTION', 'CONTAINER_SSHKEY')}
+
+
 def needs_private_toolchain():
     """Refresh an existing managed toolchain (to apply pin changes); otherwise
     install it only when the system Podman itself is missing or unsuitable."""
@@ -54,7 +59,7 @@ def needs_private_toolchain():
     try:
         # A broken system store can emit lock errors even with exit status 0.
         # Keep this optional probe quiet and use our separate store instead.
-        result = subprocess.run([podman, 'info', '--format=json'],
+        result = subprocess.run([podman, '--remote=false', 'info', '--format=json'], env=local_podman_env(),
                                 capture_output=True, text=True, timeout=20, check=True)
         if result.stderr.strip():
             raise ValueError('System Podman reported diagnostics')
@@ -69,13 +74,15 @@ def fuse_available():
     return Path('/dev/fuse').is_char_device() and os.access('/dev/fuse', os.R_OK | os.W_OK)
 
 
-def check_host():
+def check_host(*, local=False):
     from install_container_tools import podman as managed_podman
     managed = managed_podman()
     podman = str(managed) if managed.is_file() else shutil.which('podman')
     if not podman:
         raise ValueError('Install rootless Podman 5+ and Netavark 1.7+ for standard Testcontainers support.')
-    info = json.loads(subprocess.check_output([podman, 'info', '--format=json'], text=True, timeout=20))
+    flags = ['--remote=false'] if local else []
+    info = json.loads(subprocess.check_output([podman, *flags, 'info', '--format=json'], text=True, timeout=20,
+                                              env=local_podman_env() if local else None))
     validate_host(info)
     if not Path('/dev/net/tun').exists():
         raise ValueError('Rootless container networking requires /dev/net/tun.')
