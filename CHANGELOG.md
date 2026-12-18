@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-18
+
+### Added
+
+- Standard GitHub installations check for stable sandbox releases at interactive
+  startup at most once a day. Press Enter to skip or type `y` to install the
+  update and resume your command. Git presets have a separate prompt.
+- `jeap-agent-sandbox doctor --local` repeats the installer's host checks using
+  local Podman, even when a remote connection is selected.
+- The [README quick start](README.md#get-started) covers installation, launching
+  an agent and updating from earlier versions.
+
+### Changed
+
+- `jeap-agent-sandbox check-updates` now also checks for sandbox releases.
+  Set `JEAP_CHECK_UPDATES=0` to disable automatic sandbox and preset checks.
+- Startup updates preserve saved presets and the development profile. The
+  resumed command ignores `--no-rebuild` and `ENCLAVE_NO_REBUILD` so updated
+  features can rebuild the image.
+- The installer checks for active sessions on the original Docker and Podman
+  connections, including detached sessions. Other launches wait during
+  installation. If setup fails after changes begin, rerun the installer
+  successfully before starting another session.
+
+### Security
+
+- `init` and updates preserve explicit `auth_scope` and `ephemeral` settings.
+  Credential imports respect session overrides.
+- The launcher, update bootstrap and container engine helpers use isolated
+  Python interpreters. Custom runtimes and download policies may require a
+  [manual update](docs/sandbox-howto.md#8-update-and-configure).
+
 ## [0.5.0] - 2026-12-15
 
 ### Breaking changes
