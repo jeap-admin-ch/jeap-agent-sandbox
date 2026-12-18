@@ -6,7 +6,52 @@ import re
 import shutil
 import tempfile
 
+INSTALL_INCOMPLETE = '.install-incomplete'
 IGNORED = shutil.ignore_patterns("target", "__pycache__")
+
+
+def enclave_options(args):
+    """Yield option and command indices, skipping operands and agent arguments."""
+    # Option arities from the pinned Enclave run and inspection commands.
+    values = (
+        '--add-dir', '--add-readonly-dir', '--add-readonly-sensitive-dir', '--add-sensitive-dir',
+        '--allow-domain', '--auth-name', '--auth-scope', '--backend', '--base-image', '--bridge-port',
+        '--build-gid', '--build-uid', '--buildx-cache-dir', '--buildx-cache-from', '--buildx-cache-to',
+        '--cache-from', '--features', '--host-config', '--image-name', '--name', '--network-log', '--p',
+        '--pass-env', '--progress', '--project-mount', '--secrets-scope', '--skills-validation', '--tool',
+        '--view', '--worktree-metadata', '-p',
+    )
+    index = 0
+    while index < len(args) and args[index] != '--':
+        yield index
+        index += 2 if args[index] in values else 1
+
+
+def rebuild_options(args):
+    # The updated runtime and features may require a new image.
+    remove = {i for i in enclave_options(args) if args[i].partition('=')[0] == '--no-rebuild'}
+    options = [arg for i, arg in enumerate(args) if i not in remove]
+    os.environ.pop('ENCLAVE_NO_REBUILD', None)
+    return options
+
+
+def enclave_command(args):
+    command = ''
+    help_requested = False
+    for index in enclave_options(args):
+        key, equals, value = args[index].partition('=')
+        if key in ('--help', '-h'):
+            help_requested = not equals or value.lower() in ('1', 't', 'true')
+        elif key in ('--version', '-v') or not key.startswith('-'):
+            command = command or args[index]
+    if help_requested:
+        return 'help' if command else '--help'
+    return command
+
+
+def require_complete(root):
+    if (root.parent / INSTALL_INCOMPLETE).exists():
+        raise ValueError('Sandbox installation incomplete. Rerun the installer before starting a session.')
 
 
 def install_root():
@@ -132,3 +177,11 @@ def filter_root_toml_lines(text, remove):
                     depth -= 1
                 i += 1
     return ''.join(kept)
+
+
+def open_session_lock(path):
+    """Restrict existing locks in place so all launchers lock the same inode."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    lock = os.fdopen(fd, 'a')
+    os.fchmod(fd, 0o600)
+    return lock

@@ -9,6 +9,7 @@ import subprocess
 from config_io import replace_tree
 from git_presets import GIT_PROTOCOLS, git_source, resolve_source
 
+IGNORE_LOCAL = shutil.ignore_patterns('__pycache__', 'target', '.git')
 RESERVED = {'agent-support', 'dev-tools', 'nested-podman', 'clipboard'}
 
 
@@ -46,13 +47,22 @@ def resolve_extensions(value, base, saved_features=None):
     return result
 
 
-def install_extensions(root, extensions, runtime=None):
+def validate_extensions(root, extensions, runtime=None, *, git_checked=False):
     env = dict(os.environ, XDG_CONFIG_HOME=str(root.parent), GIT_ALLOW_PROTOCOL=GIT_PROTOCOLS)
     # Validate ALL Git selections without touching the installed configuration.
     # --path and --name are mutually exclusive in Enclave, so check the result
     # name and commit explicitly before allowing the installation.
     for name, source in extensions.items():
         if not isinstance(source, dict):
+            target = root / 'extensions/features' / name
+            if (target / '.enclave-source.json').exists():
+                raise ValueError(f'{name} is managed by Enclave; remove it with enclave features remove before using a local copy')
+            if target.resolve() == Path(source) or target.resolve() in Path(source).parents:
+                raise ValueError('Extension source must be outside its installation directory')
+            if target.is_symlink():
+                raise ValueError(f'Extension destination must not be a symlink: {target}')
+            continue
+        if git_checked:
             continue
         if runtime is None or not Path(runtime).is_file():
             raise ValueError('A verified Enclave runtime is required to install Git features')
@@ -77,6 +87,24 @@ def install_extensions(root, extensions, runtime=None):
                 or entries[0].get('commit') != source['ref']
                 or entries[0].get('action') not in ('skipped', 'unchanged', 'installed', 'updated')):
             raise ValueError(f'Enclave selection does not match feature {name} and its pinned commit')
+    return env
+
+
+def stage_local_extensions(extensions, directory):
+    staged = dict(extensions)
+    for name, source in extensions.items():
+        if isinstance(source, dict):
+            continue
+        target = directory / name
+        if Path(source) in target.resolve().parents:
+            raise ValueError('Local extension includes the staging directory')
+        shutil.copytree(source, target, symlinks=True, ignore=IGNORE_LOCAL)
+        staged.update(resolve_extensions({name: str(target)}, directory))
+    return staged
+
+
+def install_extensions(root, extensions, runtime=None, *, git_checked=False):
+    env = validate_extensions(root, extensions, runtime, git_checked=git_checked)
     for name, source in extensions.items():
         if isinstance(source, dict):
             # Preserve Enclave's capability summary and local-edit protection.
@@ -90,11 +118,4 @@ def install_extensions(root, extensions, runtime=None):
                 raise ValueError(f'Enclave installed an unexpected commit for {name}')
             continue
         target = root / 'extensions/features' / name
-        if (target / '.enclave-source.json').exists():
-            raise ValueError(f'{name} is managed by Enclave; remove it with enclave features remove before using a local copy')
-        # Replace selected managed bundles so removed hooks cannot remain active.
-        if target.resolve() == Path(source) or target.resolve() in Path(source).parents:
-            raise ValueError('Extension source must be outside its installation directory')
-        if target.is_symlink():
-            raise ValueError(f'Extension destination must not be a symlink: {target}')
-        replace_tree(source, target, ignore=shutil.ignore_patterns('__pycache__', 'target', '.git'))
+        replace_tree(source, target, ignore=IGNORE_LOCAL)

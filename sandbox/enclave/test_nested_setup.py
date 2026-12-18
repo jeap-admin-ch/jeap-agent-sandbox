@@ -71,7 +71,8 @@ class PrivateToolchainSelection(unittest.TestCase):
         with patch('shutil.which', return_value='/usr/bin/podman'), \
                 patch('subprocess.run', return_value=result) as run:
             self.assertTrue(nested_setup.needs_private_toolchain())
-        run.assert_called_once_with(['/usr/bin/podman', 'info', '--format=json'],
+        run.assert_called_once_with(['/usr/bin/podman', '--remote=false', 'info', '--format=json'],
+                                    env=nested_setup.local_podman_env(),
                                     capture_output=True, text=True, timeout=20, check=True)
 
     def test_failed_or_timed_out_probe_falls_back_to_private_toolchain(self):

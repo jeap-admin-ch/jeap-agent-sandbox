@@ -11,6 +11,8 @@ import hashlib
 import sys
 from urllib.parse import urlsplit
 
+import foreground
+
 
 def git_source(value):
     if not isinstance(value, dict) or not {'git', 'ref', 'path'} <= set(value) or set(value) - {'git', 'ref', 'path', 'tag'}:
@@ -260,7 +262,7 @@ def notify_updates(root, force=False):
 
 def offer_updates(root, apply):
     """Ask before updating saved Git presets; discovery never authorizes a write."""
-    if not sys.stdin.isatty() or not sys.stderr.isatty() or os.environ.get('JEAP_CHECK_UPDATES', '1') == '0':
+    if not foreground.can_prompt() or os.environ.get('JEAP_CHECK_UPDATES', '1') == '0':
         return False
     candidates = []
     try:
@@ -278,6 +280,8 @@ def offer_updates(root, apply):
         return False  # Standalone feature declarations must be changed in their owning preset.
     for value in selected:
         print(f"Ready to update: {value['path']} -> {updates[(value['git'], value['ref'], value.get('tag'))]['tag']}", file=sys.stderr)
+    if not foreground.can_prompt():
+        return False
     print('Update these presets and their bundled features now? [y/N] ', end='', file=sys.stderr, flush=True)
     try:
         accepted = input().strip().lower() in ('y', 'yes')

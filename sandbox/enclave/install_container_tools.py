@@ -89,7 +89,7 @@ def unpack(package, root, archive):
             payload.rename(package)
 
 
-def install(archive=None):
+def install(archive=None, *, before_changes=None):
     if platform.machine() != 'x86_64' or os.getuid() == 0:
         raise ValueError('Install as the ordinary host user on x86-64 Linux')
     root = location()
@@ -100,6 +100,9 @@ def install(archive=None):
         print('Private Podman toolchain ' + VERSION + ' is already present')
     else:
         unpack(package, root, archive)
+    # The verified version directory is inert until we repoint active config.
+    if before_changes:
+        before_changes()
     prefix = package / 'usr/local'
     quote = lambda value: json.dumps(str(value))
     config = root / 'containers.conf'
