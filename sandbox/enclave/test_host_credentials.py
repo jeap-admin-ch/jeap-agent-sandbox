@@ -27,6 +27,11 @@ class HostCredentials(unittest.TestCase):
         for config, args, expected in [
                 ({}, ['--auth-scope=project'], False), ({}, ['--ephemeral'], False),
                 ({'ephemeral': True}, [], False), ({'auth_scope': 'project'}, [], False),
+                ({'ephemeral': True}, ['--ephemeral=false'], True),
+                ({'ephemeral': True}, ['--ephemeral', '--ephemeral=0'], True),
+                ({'ephemeral': True}, ['--', '--ephemeral=false'], False),
+                ({}, ['--ephemeral=false', '--ephemeral=T'], False),
+                ({}, ['--name', '--ephemeral'], True),
                 ({'auth_scope': 'project'}, ['--auth-scope', 'shared'], True),
                 ({}, ['--', '--ephemeral'], True)]:
             with self.subTest(args=args, config=config):

@@ -13,6 +13,9 @@ import csv
 import hashlib
 import io
 
+if __name__ == "__main__" and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 import foreground
 
 
@@ -206,8 +209,34 @@ def patch_agent_build_trust(source):
     return re.sub(r'^RUN\b(?:[^\n]*\\\n)*[^\n]*', patch, source, flags=re.M)
 
 
+def creates_agent_container(args):
+    """Match the enclave.agent label queried by the installer, including inline values."""
+    if not args or args[0] not in ('run', 'create'):
+        return False
+    for i, arg in enumerate(args[1:], 1):
+        if arg in ('--label', '-l') and i + 1 < len(args):
+            value = args[i + 1]
+        elif arg.startswith(('--label=', '-l=')):
+            value = arg.partition('=')[2]
+        elif arg.startswith('-l'):
+            value = arg[2:]
+        else:
+            continue
+        if value.partition('=')[0] == 'enclave.agent':
+            return True
+    return False
+
+
 def main():
     binary, *args = sys.argv[1:]
+    if binary == '--track-engine':
+        backend, root, inode, binary, *args = args
+        if creates_agent_container(args):
+            return execute(binary, args, tracking=(Path(root), int(inode), backend))
+    return execute(binary, args)
+
+
+def execute(binary, args, tracking=None):
     args = [repair_auth_sync(arg) for arg in args]
     args = add_plugin_cache(args, os.environ.get("JEAP_OPENCODE_PLUGIN_CACHE"))
     from agent_instructions import add_mounts
@@ -261,7 +290,15 @@ def main():
             # Direct ports bypass the gateway CA; the engine must trust the host CA for them.
             args[1:1] = ["-e", "JEAP_DIRECT_ENDPOINTS=" + ",".join(endpoints)]
     if not args or args[0] != "build":
-        return foreground.call([binary, *args])
+        if tracking is None:
+            return foreground.call([binary, *args])
+        # Publish only after preparation succeeds. The engine can outlive
+        # the wrapper in its separate process group, so pass the lock along.
+        from release_updates import container_start
+        with container_start(*tracking, binary, os.environ) as creation:
+            creation.status = foreground.call([binary, *creation.options, *args],
+                                              pass_fds=(creation.lock.fileno(),), raw_status=True)
+            return 128 - creation.status if creation.status < 0 else creation.status
     index = next((i + 1 for i, arg in enumerate(args) if arg in ("-f", "--file")), None)
     if index is None:
         return foreground.call([binary, *args])

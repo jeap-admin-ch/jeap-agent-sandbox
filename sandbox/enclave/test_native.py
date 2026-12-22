@@ -93,7 +93,7 @@ class NativeSetup(unittest.TestCase):
                       {'direct_hosts': ['team.example'], 'allow_hosts': ['team.example']}]
             with patch.dict(os.environ, XDG_CONFIG_HOME=temporary), \
                     patch.object(native, 'urlopen', return_value=io.BytesIO(json.dumps(remote).encode())) as fetch, \
-                    patch.object(native, 'configure_gateway'), patch.object(native, 'configure_aws'):
+                    patch.object(native, 'prepare_resolvers', return_value=[]), patch.object(native, 'configure_aws'):
                 native.init([self.preset, str(local), 'https://config.example/team.json'])
             fetch.assert_called_once_with('https://config.example/team.json', timeout=30)
             root = Path(temporary) / 'enclave'
@@ -327,8 +327,8 @@ class NativeSetup(unittest.TestCase):
                 native.init(self.preset)
                 native.init(self.preset)
             config = json.loads((root / 'config.json').read_text())
-            self.assertEqual(config['auth_scope'], 'shared')
-            self.assertFalse(config['ephemeral'])
+            self.assertEqual(config['auth_scope'], 'project')
+            self.assertTrue(config['ephemeral'])
             self.assertEqual(config['tool_overrides']['codex'], {'custom': 'keep'})
             self.assertEqual(native.read_config(full, toml=True), {'model': 'test-model'})
             self.assertFalse(auth_patch.exists())
@@ -707,8 +707,9 @@ class CommandLine(unittest.TestCase):
         for arguments in (['--help'], ['-h'], ['--he'], ['--', '--no-banner'], ['exec', '--', '-h']):
             with self.subTest(arguments=arguments), patch('sys.argv', ['launcher', 'codex', *arguments]), \
                     patch.object(native, 'run', return_value=0) as run:
-                self.assertEqual(native.main(), 0)
-                run.assert_called_once_with('codex', arguments)
+                lock = object()
+                self.assertEqual(native.main(lock), 0)
+                run.assert_called_once_with('codex', arguments, lock)
 
     def test_help_uses_the_installed_command_name(self):
         for arguments, expected in ((['--help'], 'usage: jeap-agent-sandbox [-h] COMMAND'),

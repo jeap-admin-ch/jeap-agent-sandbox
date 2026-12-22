@@ -446,6 +446,11 @@ own repository, for example `git tag -a v1.0.0 -m "Release 1.0.0"`.
 Publish the commit and tag through your normal release process.
 The examples do not imply that a release has already been published.
 
+The [sandbox update](sandbox-howto.md#8-update-and-configure) uses the GitHub
+latest release API and the installed bootstrap script. The installer checks the
+archive checksum and compares its release metadata with the approved tag before
+running the bundled installer. The following checks apply to presets and features.
+
 Interactive session starts check remote Git tags at most once every 24 hours.
 The check has a five-second total time budget, uses host Git authentication and
 only discovers releases. Discovery failures are cached and do not prevent

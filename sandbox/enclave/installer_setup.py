@@ -57,7 +57,8 @@ def uses_distribution_python():
 def require_toml():
     if tomli_missing():
         interpreter = shlex.quote(sys.executable)
-        raise ValueError(f'tomli is not importable by {sys.executable}. '
+        raise ValueError(f'tomli is not importable by {sys.executable} in isolated mode. '
+                         'User-site packages are disabled. '
                          f'For a virtual/custom Python, install it with {interpreter} -m pip install tomli, '
                          'or rerun using a Python 3.11+ interpreter. '
                          'The system python3-tomli package may only serve /usr/bin/python3.')
@@ -90,7 +91,18 @@ def needs_host_setup(source):
         return True
 
 
-def prepare_host(source, yes=False, skip=False):
+def run_host_change(command, lock):
+    if lock is None:
+        return subprocess.run(command, check=True)
+    # sudo closes inherited descriptors. A waiting process holds the same flock
+    # even if the installer is terminated during the privileged command.
+    supervisor = ('import subprocess, sys; '
+                  'sys.exit(subprocess.call(sys.argv[1:]))')
+    return subprocess.run([sys.executable, '-I', '-c', supervisor, *command],
+                          check=True, pass_fds=(lock.fileno(),))
+
+
+def prepare_host(source, yes=False, skip=False, before_changes=None, lock=None):
     require_platform()
     if skip:
         require_toml()
@@ -111,13 +123,16 @@ def prepare_host(source, yes=False, skip=False):
     if configure:
         print('  Install/load the sandbox AppArmor profile and allocate subordinate UID/GID ranges if needed.')
     confirm('Apply these host changes?', yes)
+    subprocess.run(['sudo', '-v'], check=True)
+    if before_changes is not None:
+        before_changes()
     if missing:
-        subprocess.run(['sudo', 'apt-get', 'update'], check=True)
-        subprocess.run(['sudo', 'apt-get', 'install', '-y', *missing], check=True)
+        run_host_change(['sudo', 'apt-get', 'update'], lock)
+        run_host_change(['sudo', 'apt-get', 'install', '-y', *missing], lock)
         require_toml()  # Verify the interpreter used by setup, not only apt's exit status.
     if configure:
-        subprocess.run(['sudo', sys.executable, str(source / 'setup_host.py'),
-                        '--user', pwd.getpwuid(os.getuid()).pw_name, '--apply'], check=True)
+        run_host_change(['sudo', sys.executable, str(source / 'setup_host.py'),
+                        '--user', pwd.getpwuid(os.getuid()).pw_name, '--apply'], lock)
 
 
 def choose_preset(args, root):
@@ -159,13 +174,13 @@ def configure_path(yes=False):
     print('For this terminal, run: ' + line)
 
 
-def diagnose(runtime, *, require_fuse=True):
+def diagnose(runtime, *, require_fuse=True, local=False):
     from runtime import validate_runtime
     from nested_setup import check_host, fuse_available
     try:
         require_toml()
         validate_runtime(runtime)
-        podman = check_host()
+        podman = check_host(local=local)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print('Host is not ready: ' + str(error), file=sys.stderr)
         return False

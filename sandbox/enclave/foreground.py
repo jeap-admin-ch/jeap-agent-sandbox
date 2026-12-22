@@ -2,6 +2,16 @@
 import os
 import signal
 import subprocess
+import sys
+
+
+def can_prompt():
+    """A shell background job can have a tty but would receive SIGTTIN on read."""
+    try:
+        return (sys.stdin.isatty() and sys.stderr.isatty()
+                and os.tcgetpgrp(0) == os.getpgrp())
+    except OSError:
+        return False
 
 
 def _set_foreground(terminal, group):
@@ -13,7 +23,7 @@ def _set_foreground(terminal, group):
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
-def call(command, **kwargs):
+def call(command, *, raw_status=False, **kwargs):
     """Wait for cleanup with the child in a separate process group.
 
     PID and process-group SIGINT have indistinguishable siginfo. Separating the
@@ -85,4 +95,4 @@ def call(command, **kwargs):
                     os.close(terminal)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
-    return 128 - code if code < 0 else code
+    return 128 - code if code < 0 and not raw_status else code

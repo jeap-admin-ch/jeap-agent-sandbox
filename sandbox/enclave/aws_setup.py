@@ -2,6 +2,7 @@
 import configparser
 import io
 import os
+import stat
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -24,11 +25,22 @@ def matches_portal(value, settings):
 
 
 def configure_aws(root, home, agents, settings, *, preserve_sessions=False):
+    write_aws(root, agents, render_aws(home, settings, preserve_sessions=preserve_sessions))
+
+
+def render_aws(home, settings, *, preserve_sessions=False):
     validate_sso(settings)
     path = Path(os.environ.get('AWS_CONFIG_FILE') or home / '.aws/config').expanduser()
     source = configparser.RawConfigParser()
     try:
-        source.read(path)
+        # A FIFO must not hold the installer lock while waiting for a writer.
+        with open(path, opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError(f'AWS configuration must be a regular file: {path}')
+            source.read_file(stream)
+    except FileNotFoundError:
+        if path.is_symlink():
+            raise
     except configparser.Error as error:
         raise ValueError(f"Cannot read {path}: {error}") from error
     result = configparser.RawConfigParser()
@@ -55,8 +67,12 @@ def configure_aws(root, home, agents, settings, *, preserve_sessions=False):
                                      'sso_registration_scopes':'sso:account:access'}
     output = io.StringIO()
     result.write(output)
+    return output.getvalue()
+
+
+def write_aws(root, agents, content):
     for agent in agents:
         target = root / 'tools' / agent / 'jeap-aws-config'
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(output.getvalue())
+        target.write_text(content)
         target.chmod(0o600)

@@ -1,3 +1,58 @@
-#!/bin/sh
-set -eu
-exec python3 "$(dirname "$(readlink -f "$0")")/native.py" "$@"
+#!/usr/bin/env -S python3 -I
+"""Keep the installed tree stable while importing and running the launcher."""
+import fcntl
+import os
+import sys
+from pathlib import Path
+
+
+# The installer stamps each bootstrap, including the shell fallback for long paths.
+GENERATION = b'@LAUNCHER_GENERATION@'
+
+
+def start():
+    # Child helpers also run on the host and must not import project modules.
+    os.environ.pop('PYTHONPATH', None)
+    os.environ.pop('PYTHONHOME', None)
+    entry = Path(__file__).resolve()
+    if entry.name != 'launcher':  # Running from a source checkout.
+        sys.path.insert(0, str(entry.parent))
+        import native
+        native.cli()
+        return
+    root = entry.parent / 'sandbox'
+    # Keep this bootstrap independent of modules inside the unlocked tree.
+    fd = os.open(entry.parent / '.sessions.lock', os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'a') as lock:
+        os.fchmod(fd, 0o600)
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        # Python may already have loaded this script before an installer
+        # replaced it. Reopen the original command with its new interpreter.
+        if GENERATION not in entry.read_bytes():
+            os.environ['JEAP_LAUNCHER_RELOADED'] = '1'
+            os.execv(sys.argv[0], sys.argv)
+        if not (root / 'enclave/native.py').is_file():
+            sys.exit('Sandbox installation incomplete. Rerun the installer.')
+        sys.path.insert(0, str(root / 'enclave'))
+        if os.environ.pop('JEAP_LAUNCHER_RELOADED', None):
+            from config_io import rebuild_options
+            sys.argv[1:] = rebuild_options(sys.argv[1:])
+        if Path(sys.argv[0]).name == 'enclave':
+            # Raw Enclave bypasses the engine wrappers. Require confirmation on
+            # upgrade if this command could have created an untracked container.
+            from config_io import enclave_command, require_complete
+            command = enclave_command(sys.argv[1:])
+            if command not in ('ps', 'stop', 'version', 'info', 'config', 'tools', 'commands', 'features',
+                               'help', 'completion', '--version', '-v', '--help', '-h'):
+                try:
+                    require_complete(root)
+                except ValueError as error:
+                    sys.exit(str(error))
+                (root / '.raw-enclave').touch()
+            os.set_inheritable(lock.fileno(), True)
+            os.execv(root / 'enclave/enclave-runtime', sys.argv)
+        import native
+        native.cli(lock)
+
+
+start()

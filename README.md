@@ -7,6 +7,34 @@ configurable network access, plugin imports and a reviewable Git workflow.
 By default, the agent works on a copy of your latest commit. At the end of a
 session, you receive a patch to review, test and apply to your project.
 
+## Get started
+
+**1. Install** on x86-64 Linux. Run this command as your regular user and follow the prompts.
+
+```sh
+curl -fsSL https://github.com/jeap-admin-ch/jeap-agent-sandbox/releases/latest/download/install.sh | bash
+```
+
+Use the defaults unless your team gives you a preset.
+
+**2. Start** an agent from a new terminal in your Git project.
+
+```sh
+jeap-agent-sandbox codex
+```
+
+Replace `codex` with `copilot`, `claude` or `opencode` to use another agent.
+
+**3. Update when prompted.** The sandbox checks for updates at startup at most once
+a day. Type `y` to install the new version and continue with your agent, or press
+Enter to skip. Close other sandbox sessions first. Git presets have a separate prompt.
+
+Still on an older version without this prompt? Close all sessions and rerun the
+install command above. Your saved presets stay selected.
+
+Follow the [installation and user guide](docs/sandbox-howto.md) for network
+prerequisites, credentials, first login and patch application.
+
 ## What you get
 
 | Capability | What it does |
@@ -23,15 +51,9 @@ session, you receive a patch to review, test and apply to your project.
 The project is in development (pre-1.0) and targets a pinned Enclave revision. It requires
 x86-64 Linux. Organization integrations are selected separately.
 
-## Get started
+## Installation details
 
-On an x86-64 Linux machine, run the guided installer as your ordinary user:
-
-```sh
-curl -fsSL https://github.com/jeap-admin-ch/jeap-agent-sandbox/releases/latest/download/install.sh | bash
-```
-
-It installs the launcher and a checksum-pinned Enclave runtime, provisions private
+The installer sets up the launcher and a checksum-pinned Enclave runtime, provisions private
 Podman when needed, offers required host setup through `sudo`, and lets you choose
 public defaults or an external preset. Debian/Ubuntu system packages can be
 installed with your approval. It also offers PATH setup and checks host readiness.
@@ -49,19 +71,6 @@ remains available for development and offline runtime provisioning. See the
 `DEFAULT` is always applied as the public base and includes the full development profile. You only need to specify external presets. Organization-specific configuration comes from an external preset; all presets share the same language tools. See [development profiles](docs/development.md#development-profiles)
 for smaller bundles. [Versioned Git presets](docs/development.md#install-a-preset-and-features-from-git)
 load a preset and its features from a release tag or commit without a manual checkout.
-[Update notices](docs/development.md#release-versions-and-update-notices) report newer releases and offer an explicit `[y/N]` update during interactive starts. Installation runs as your own user.
-
-Then change to your project directory and choose one agent:
-
-```sh
-jeap-agent-sandbox codex
-jeap-agent-sandbox copilot
-jeap-agent-sandbox claude
-jeap-agent-sandbox opencode
-```
-
-Follow the [installation and user guide](docs/sandbox-howto.md) for network
-prerequisites, credentials, first login and patch application.
 
 ## Your session workflow
 

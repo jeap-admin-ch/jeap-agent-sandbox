@@ -35,7 +35,7 @@ def parse_direct_ports(values, direct_hosts):
     return list(dict.fromkeys(result))
 
 
-def configure_build_proxy(root, env):
+def configure_build_proxy(root, env, *, tracking_root=None):
     keys = ("http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
     for key in keys:
         value = os.environ.get(key, os.environ.get(key.swapcase()))
@@ -71,8 +71,12 @@ def configure_build_proxy(root, env):
         if not engine:
             continue
         wrapper = directory / name
-        binary = " ".join(shlex.quote(part) for part in (sys.executable, str(HERE / "docker_build.py"), engine))
-        wrapper.write_text(f'#!/bin/sh\nif [ "$1" = build ]; then\n'
+        command = [sys.executable, "-I", str(HERE / "docker_build.py")]
+        if tracking_root:
+            command.extend(['--track-engine', name, str(tracking_root), str(tracking_root.stat().st_ino)])
+        binary = shlex.join([*command, engine])
+        wrapper.write_text('#!/bin/sh\n'
+                           f'if [ "$1" = build ]; then\n'
                            f'    shift\n    exec {binary} build {flags} "$@"\n'
                            f'fi\nexec {binary} "$@"\n')
         wrapper.chmod(0o700)
