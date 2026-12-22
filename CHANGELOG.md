@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-22
+
+### Fixed
+
+- AWS SSO logins inside the sandbox no longer fail with "connection refused"
+  after the browser sign-in. At each Claude start, a plain `aws sso login`
+  command in Claude Code's `awsAuthRefresh` setting gets `--use-device-code`
+  in the sandbox's copy of the settings; the host settings stay unchanged.
+- The runtime agent instructions tell agents to run `aws sso login` with
+  `--use-device-code`. The [AWS SSO login](docs/enclave.md#aws-sso-login)
+  section describes the device-code flow.
+
 ## [0.6.0] - 2026-12-18
 
 ### Added

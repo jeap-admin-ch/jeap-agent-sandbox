@@ -233,7 +233,7 @@ files of other portals and unreadable, incomplete or symlinked files are skipped
 a matching file must be a private regular file owned by the user.
 Imported profiles retain their original
 SSO session names so the copied cache filenames still match. To renew one of
-these sessions, use `aws sso login --profile PROFILE`; the preset's session
+these sessions, use `aws sso login --profile PROFILE --use-device-code`; the preset's session
 alias remains available for separate sandbox logins:
 
 ```json

@@ -2,4 +2,4 @@ schemaVersion: "1"
 kind: mixin
 name: agent-support
 displayName: Agent integration
-description: Plugin registration and session certificate trust
+description: Plugin registration, session certificate trust and AWS device-code login

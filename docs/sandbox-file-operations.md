@@ -344,7 +344,16 @@ The original `~/.npmrc` is a native bind mount and remains unchanged. Its existi
 registry settings take precedence. This separation avoids the
 `Device or resource busy` error caused by replacing a mount point through rename.
 
-### 7.3 Certificates and optional organization hooks
+### 7.3 Claude AWS refresh command
+
+For Claude, the hook reads `settings.json` in `CLAUDE_CONFIG_DIR` or `~/.claude/`.
+If `awsAuthRefresh` is a plain `aws sso login` command without
+`--use-device-code`, the hook appends the flag and atomically replaces the file,
+keeping its permissions and all other settings. Commands with shell operators or
+expansions, other commands, and missing, invalid or symlinked files remain
+unchanged. See [AWS SSO login](enclave.md#aws-sso-login).
+
+### 7.4 Certificates and optional organization hooks
 
 The core trust hook combines the session CA and mounted host CA into
 `~/.cache/jeap-host-ca.pem` and exposes it through
