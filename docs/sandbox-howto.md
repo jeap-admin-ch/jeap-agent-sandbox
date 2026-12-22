@@ -165,7 +165,10 @@ copilot login --device-code
 exit
 ```
 
-Then run `jeap-agent-sandbox copilot` again on the host. In OpenCode, connect your
+Then run `jeap-agent-sandbox copilot` again on the host. For AWS SSO, use
+`aws sso login --profile PROFILE --use-device-code` inside the sandbox; the
+browser callback of a plain `aws sso login` cannot reach the container
+([AWS SSO login](enclave.md#aws-sso-login)). In OpenCode, connect your
 chosen provider through the interface; authentication and available models depend
 on the provider.
 

@@ -284,7 +284,8 @@ fail instead of disabling TLS verification. Configure VM-specific paths in the e
 `aws_sso` enables metadata-only import for the specified HTTPS portal; host SSO
 token caches are copied only when `host_credentials.feature_auth` selects
 `aws_sso_cache`. With cache import, profiles keep the host's `sso_session` name.
-Renew them with `aws sso login --profile PROFILE`. Metadata-only imports keep
+Renew them with `aws sso login --profile PROFILE --use-device-code`
+([AWS SSO login](#aws-sso-login)). Metadata-only imports keep
 the preset's session alias. The feature supplies the AWS CLI. Cache imports
 create the required directories in its shared auth store.
 `github_token_env` enables fallback from host `gh auth token --hostname github.com`
@@ -371,6 +372,27 @@ version, the Docker adapter corrects the case where Copilot atomically replaces
 `config.json` and the shared store would otherwise fail to retain the new login.
 Claude and OpenCode use their native Enclave login flows; the starter does not
 automatically sign them in.
+
+### AWS SSO login
+
+Inside the sandbox, sign in to AWS SSO with the device-code flow:
+
+```sh
+aws sso login --profile PROFILE --use-device-code
+```
+
+Open the printed URL in any browser and confirm the code. Without
+`--use-device-code`, the AWS CLI waits for a browser callback on `127.0.0.1` inside
+the container. The browser on the host cannot reach it and shows "connection
+refused".
+
+The runtime agent instructions tell agents to use the flag. Claude Code also runs
+the `awsAuthRefresh` command from its settings itself, for example for Bedrock
+credentials. At each Claude start, the
+[`zz-aws-device-code.sh`](../sandbox/enclave/agent-support/feature-entrypoint.d/zz-aws-device-code.sh)
+hook adds `--use-device-code` to that command in the sandbox's copy of
+`settings.json` if it is a plain `aws sso login` command without the flag. Other
+commands, and the host's `settings.json`, stay unchanged.
 
 Organization service and AWS login instructions belong to the selected feature's
 README. They are not prerequisites for the default sandbox.
@@ -746,4 +768,4 @@ start with read-only APIs and check that unrelated target hosts receive no token
 | [`aws_setup.py`](../sandbox/enclave/aws_setup.py) | Filtered AWS SSO metadata import |
 | [`docker_build.py`](../sandbox/enclave/docker_build.py), [`gateway_upstream.go`](../sandbox/enclave/gateway_upstream.go) | Docker compatibility adapter and upstream proxy routing |
 | [`network_setup.py`](../sandbox/enclave/network_setup.py) | Shared build-proxy and gateway setup for all agents |
-| [`agent-support/feature-entrypoint.d/`](../sandbox/enclave/agent-support/feature-entrypoint.d/) | Certificates and plugin registration; organization hooks live in external features |
+| [`agent-support/feature-entrypoint.d/`](../sandbox/enclave/agent-support/feature-entrypoint.d/) | Certificates, plugin registration and the Claude AWS device-code login; organization hooks live in external features |

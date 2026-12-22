@@ -24,6 +24,14 @@ instructions for code, style and build tasks.
   fails, report the command and error. Do not fall back to another engine or
   loosen capabilities, seccomp, AppArmor, user mappings or network policy.
 
+## AWS SSO login
+
+- Run `aws sso login` with `--use-device-code`, for example
+  `aws sso login --profile PROFILE --use-device-code`. Without it, the AWS CLI
+  waits for a browser callback on `127.0.0.1` inside the sandbox, which the
+  browser on the host cannot reach.
+- Show the user the printed URL and code; the user approves them in a browser.
+
 ## Integration tests
 
 - Docker-compatible libraries such as Testcontainers use the supplied
